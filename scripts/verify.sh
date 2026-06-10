@@ -7,6 +7,20 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 failures=0
+PYTHON_BIN=""
+
+detect_python() {
+  local candidate
+  for candidate in python3 python py; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys' >/dev/null 2>&1; then
+      PYTHON_BIN="$candidate"
+      return 0
+    fi
+  done
+
+  echo "no usable Python executable found"
+  return 1
+}
 
 run_check() {
   local name="$1"
@@ -62,7 +76,11 @@ check_python_syntax() {
     return 0
   fi
 
-  python3 - "${py_files[@]}" <<'PY'
+  if [ -z "$PYTHON_BIN" ]; then
+    detect_python || return 1
+  fi
+
+  "$PYTHON_BIN" - "${py_files[@]}" <<'PY'
 import pathlib
 import sys
 
@@ -86,11 +104,15 @@ check_pytest_if_present() {
     echo "[skip] no tests directory"
     return 0
   fi
-  if ! command -v pytest >/dev/null 2>&1; then
-    echo "[skip] pytest is not installed"
+  if command -v pytest >/dev/null 2>&1; then
+    pytest
     return 0
   fi
-  pytest
+  echo "[verify] pytest is not installed; using unittest discovery"
+  if [ -z "$PYTHON_BIN" ]; then
+    detect_python || return 1
+  fi
+  "$PYTHON_BIN" -m unittest discover -s tests
 }
 
 check_node_if_present() {

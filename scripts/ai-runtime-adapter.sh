@@ -253,7 +253,7 @@ run_readonly_agy() {
   prompt_bytes="$(wc -c < "${prompt_file}")"
   if help_supports_flag "${help_text}" "--prompt-file"; then
     local agy_args=(--prompt-file "${prompt_file}")
-    if help_supports_flag "${help_text}" "--sandbox"; then
+    if [ "${RUNTIME_ADAPTER_AGY_SANDBOX:-1}" != "0" ] && help_supports_flag "${help_text}" "--sandbox"; then
       agy_args+=(--sandbox)
     fi
     if help_supports_flag "${help_text}" "--approval-mode"; then
@@ -279,7 +279,7 @@ run_readonly_agy() {
     fi
     prompt_text="$(sed -n '1,$p' "${prompt_file}")"
     local agy_args=(--prompt "${prompt_text}")
-    if help_supports_flag "${help_text}" "--sandbox"; then
+    if [ "${RUNTIME_ADAPTER_AGY_SANDBOX:-1}" != "0" ] && help_supports_flag "${help_text}" "--sandbox"; then
       agy_args+=(--sandbox)
     fi
     if help_supports_flag "${help_text}" "--approval-mode"; then

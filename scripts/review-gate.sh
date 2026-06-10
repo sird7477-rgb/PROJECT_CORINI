@@ -8,6 +8,17 @@ latest_review_context() {
   find ".omx/review-context" -maxdepth 1 -type f -name 'latest-review-context.md' -print 2>/dev/null | head -1
 }
 
+python_runner() {
+  local candidate
+  for candidate in python3 python py; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys' >/dev/null 2>&1; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
 diff_scope_field() {
   local field="$1"
   local context_file
@@ -39,11 +50,17 @@ review_gate_housekeeping() {
 
   if [ "${OMX_AUTO_KNOWLEDGE_DRAFTS:-1}" != "0" ] && [ -x "./scripts/capture-knowledge-drafts.py" ]; then
     echo "[gate] capturing local knowledge drafts..."
-    if ! ./scripts/capture-knowledge-drafts.py --source review-gate --write; then
+    local py_runner
+    if py_runner="$(python_runner)" && ! "$py_runner" ./scripts/capture-knowledge-drafts.py --source review-gate --write; then
       echo "[gate] warning: knowledge draft capture failed; review gate result is unchanged"
+    elif [ -z "${py_runner:-}" ]; then
+      echo "[gate] warning: no usable Python runtime for knowledge draft capture; review gate result is unchanged"
     fi
   fi
+}
 
+review_gate_exit_if_needed() {
+  local summary_status="$1"
   if [ "${summary_status}" -ne 0 ]; then
     exit "${summary_status}"
   fi
@@ -208,5 +225,6 @@ if ! ./scripts/summarize-ai-reviews.sh; then
 fi
 
 review_gate_housekeeping "${summary_status}"
+review_gate_exit_if_needed "${summary_status}"
 
 echo "[gate] complete"

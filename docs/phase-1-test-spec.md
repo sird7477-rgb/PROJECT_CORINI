@@ -78,6 +78,11 @@ Required once implementation starts:
   `start_equity`, `end_equity`.
 - same input/config produces the same report.
 - fee and slippage assumptions affect net result in a tested way.
+- default fee and slippage assumptions are conservative: at least 10 bps fee
+  and 10 bps slippage per execution.
+- realistic intraday lab candidates use only 1/5/15/30/60m closed-bar signals.
+- realistic intraday lab entries execute on the next 1m bar, not on the signal
+  candle close, and 4h signal candidates are rejected.
 
 ### 7. Safety Tests
 
