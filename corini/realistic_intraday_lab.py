@@ -78,7 +78,7 @@ def _strategy_filter_for_family(family: str) -> dict[str, object]:
     }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AggregatedBar:
     start_index: int
     end_index: int
@@ -90,7 +90,7 @@ class AggregatedBar:
     quote_volume: float
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FastMinuteBar:
     symbol: str
     timestamp: str
@@ -244,8 +244,10 @@ def run_realistic_intraday_lab_from_artifacts(
     if max_symbols is not None:
         selected_files = selected_files[:max_symbols]
     history_limited = _artifact_history_limited_by_symbol(root / "quality" / "data-quality-summary.csv")
-    state_allowed_timestamps = _artifact_state_allowed_timestamps(root)
-    regime_by_timestamp = _artifact_regime_by_timestamp(root)
+    # Single lean pass over BTC/market state: builds both the common-allowed
+    # timestamp set and the per-timestamp regime map without materializing full
+    # CSV row dicts, keeping per-chunk memory low on the RAM-constrained host.
+    state_allowed_timestamps, regime_by_timestamp = _artifact_state_and_regime(root)
     matrix: list[dict[str, object]] = []
     review_queue: list[dict[str, object]] = []
     for symbol, feature_path in selected_files:
@@ -1108,6 +1110,38 @@ def _artifact_state_allowed_timestamps(root: Path) -> set[str]:
 def _artifact_regime_by_timestamp(root: Path) -> dict[str, str]:
     market_state = _load_state_by_timestamp(root / "market" / "market-state-1m.csv.gz")
     return {timestamp: str(row.get("market_regime", "")) for timestamp, row in market_state.items()}
+
+
+def _artifact_state_and_regime(root: Path) -> tuple[set[str], dict[str, str]]:
+    """Load BTC + market state once, returning (common_allowed_timestamps,
+    regime_by_timestamp) without keeping full CSV row dicts in memory."""
+    btc_path = root / "market" / "btc-state-1m.csv.gz"
+    market_path = root / "market" / "market-state-1m.csv.gz"
+    btc_ok: dict[str, bool] = {}
+    if btc_path.exists():
+        with gzip.open(btc_path, "rt", newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                timestamp = row.get("timestamp_utc")
+                if timestamp:
+                    btc_ok[timestamp] = row.get("btc_trend_state") == "ok" and row.get("btc_volatility_state") == "ok"
+    allowed: set[str] = set()
+    regime: dict[str, str] = {}
+    if market_path.exists():
+        with gzip.open(market_path, "rt", newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                timestamp = row.get("timestamp_utc")
+                if not timestamp:
+                    continue
+                market_regime = str(row.get("market_regime", ""))
+                regime[timestamp] = market_regime
+                if (
+                    btc_ok.get(timestamp, False)
+                    and row.get("market_breadth_state") == "ok"
+                    and row.get("market_volatility_state") == "ok"
+                    and market_regime not in {"bear", "high_volatility", "missing"}
+                ):
+                    allowed.add(timestamp)
+    return allowed, regime
 
 
 def _strategy_filter_allowed_indices(

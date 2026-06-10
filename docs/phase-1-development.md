@@ -324,6 +324,17 @@ scaffold work.
   drawdown, round-trip trade count, win rate, concurrent held-position changes,
   rejection-reason frequency, and a key-metrics table with the paper-gate
   decision banner in `index.html`.
+- Full-run memory hardening checkpoint:
+  the artifact lab now uses slotted `FastMinuteBar`/`AggregatedBar` and a single
+  lean BTC/market state pass (`_artifact_state_and_regime`) that builds the
+  common-allowed timestamp set and regime map without materializing full CSV row
+  dicts. `scripts/run_realistic_full_lab.py` runs each symbol chunk in a fresh
+  subprocess so the OS reclaims memory between chunks; on this ~15.7GB host with
+  often <2GB free, an in-process chunk loop OOM-killed the run at a chunk
+  boundary after chunk 0. The runner is resumable: completed chunk report
+  directories are skipped on rerun. Preprocessing resume was also validated end
+  to end after a forced reboot (243 reused + 14 processed, artifact `ready` /
+  `paper_eligible`).
 - Spec/plan doc location:
   the realistic-intraday and market-data spec/plan docs were moved under
   `docs/specs/` (the doc-budget exempt content area already used for

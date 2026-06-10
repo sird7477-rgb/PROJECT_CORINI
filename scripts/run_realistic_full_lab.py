@@ -16,15 +16,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
-from corini.backtest import BacktestConfig
+# Allow running as `python scripts/run_realistic_full_lab.py` from the repo root
+# by ensuring the repo root (parent of this script's directory) is importable.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
 from corini.realistic_artifacts import validate_artifact_manifest
 from corini.realistic_intraday_charts import generate_realistic_intraday_charts
 from corini.realistic_intraday_lab import (
     combine_realistic_intraday_reports,
-    run_realistic_intraday_lab_from_artifacts,
     write_realistic_intraday_lab_reports,
 )
 
@@ -52,7 +57,6 @@ def main() -> int:
     if symbol_count <= 0:
         print("manifest symbol_count is zero")
         return 1
-    config = BacktestConfig(start_equity=args.start_equity, fee_bps=args.fee_bps, slippage_bps=args.slippage_bps)
 
     chunks_dir = args.output_root / "chunks"
     chunks_dir.mkdir(parents=True, exist_ok=True)
@@ -65,21 +69,28 @@ def main() -> int:
             chunk_report_paths.append(report_json)
             continue
         print(f"run chunk offset={offset} size={args.chunk_size}", flush=True)
-        report = run_realistic_intraday_lab_from_artifacts(
-            args.manifest_path,
-            config=config,
-            symbol_offset=offset,
-            max_symbols=args.chunk_size,
-            target_paper=args.target_paper,
-            target_research=args.target_research,
-        )
-        write_realistic_intraday_lab_reports(report, chunk_dir)
+        # Run each chunk in a fresh subprocess so the OS reclaims all memory
+        # between chunks; on this RAM-constrained host an in-process loop risks
+        # OOM at chunk boundaries.
+        command = [
+            sys.executable, "-m", "corini.cli",
+            "--strategy", "realistic-artifact-lab",
+            "--artifact-manifest-path", str(args.manifest_path),
+            "--start-equity", str(args.start_equity),
+            "--fee-bps", str(args.fee_bps),
+            "--slippage-bps", str(args.slippage_bps),
+            "--research-symbol-offset", str(offset),
+            "--research-max-symbols", str(args.chunk_size),
+            "--target-paper-candidates", str(args.target_paper),
+            "--target-research-candidates", str(args.target_research),
+            "--output-dir", str(chunk_dir),
+        ]
+        result = subprocess.run(command, cwd=str(_REPO_ROOT))
+        if result.returncode != 0 or not report_json.exists():
+            print(f"chunk offset={offset} FAILED rc={result.returncode}; rerun to resume.", flush=True)
+            return 1
         chunk_report_paths.append(report_json)
-        print(
-            f"done chunk offset={offset} symbols={report['symbol_count']} "
-            f"matrix={report['matrix_count']} paper={len(report['paper_candidates'])}",
-            flush=True,
-        )
+        print(f"done chunk offset={offset}", flush=True)
 
     reports = [json.loads(path.read_text(encoding="utf-8")) for path in chunk_report_paths]
     combined = combine_realistic_intraday_reports(
