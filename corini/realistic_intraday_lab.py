@@ -324,13 +324,35 @@ def combine_realistic_intraday_reports(
     target_paper: int = 3,
     target_research: int = 10,
 ) -> dict[str, object]:
+    # Deterministic combine: dedup by (candidate_id) which already encodes
+    # base::symbol, reject duplicate candidate/symbol rows, and sort by score
+    # desc then candidate_id so chunk ordering cannot change the result.
     matrix: list[dict[str, object]] = []
+    seen_ids: set[str] = set()
+    duplicate_count = 0
     for report in reports:
-        matrix.extend([row for row in report.get("matrix", []) if isinstance(row, dict)])
-    ranked = sorted(matrix, key=lambda row: float(row["score"]), reverse=True)
+        for row in report.get("matrix", []):
+            if not isinstance(row, dict):
+                continue
+            candidate_id = str(row.get("candidate_id", ""))
+            if candidate_id in seen_ids:
+                duplicate_count += 1
+                continue
+            seen_ids.add(candidate_id)
+            matrix.append(row)
+    ranked = sorted(matrix, key=lambda row: (-float(row["score"]), str(row.get("candidate_id", ""))))
     paper = [row for row in ranked if bool(row["passes_paper_gate"])][:target_paper]
     rejected = [row for row in ranked if not bool(row["passes_paper_gate"])]
     research = rejected[:target_research]
+    # Carry replay logs for the final paper+research candidates so the combined
+    # graphical report can draw their equity curves.
+    selected_ids = {str(row.get("candidate_id", "")) for row in (*paper, *research)}
+    replay_logs: list[dict[str, object]] = []
+    for report in reports:
+        for event in report.get("replay_logs", []):
+            if isinstance(event, dict) and str(event.get("candidate_id", "")) in selected_ids:
+                replay_logs.append(event)
+    failed_chunks = [report for report in reports if str(report.get("decision", "")) == "" or report.get("matrix") is None]
     return {
         "mode": "analysis_only",
         "warning": "combined realistic intraday event-driven lab only; not live readiness or order execution",
@@ -338,6 +360,9 @@ def combine_realistic_intraday_reports(
         "backtest_standard": "1m source, closed-bar signal, next-1m open execution, conservative fee/slippage, stop/take checked on 1m path, no 4h signal candidates",
         "target_paper": target_paper,
         "target_research": target_research,
+        "chunk_count": len(reports),
+        "duplicate_candidate_row_count": duplicate_count,
+        "failed_chunk_count": len(failed_chunks),
         "symbol_count": sum(int(report.get("symbol_count", 0)) for report in reports),
         "candidate_count": max((int(report.get("candidate_count", 0)) for report in reports), default=0),
         "matrix_count": len(ranked),
@@ -350,7 +375,7 @@ def combine_realistic_intraday_reports(
         "research_candidates": research,
         "rejected_candidates": rejected,
         "strategy_review_queue": [_review_row(row) for row in rejected[: max(target_research, 20)]],
-        "replay_logs": [],
+        "replay_logs": replay_logs,
         "matrix": ranked,
     }
 

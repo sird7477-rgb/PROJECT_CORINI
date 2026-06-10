@@ -1643,6 +1643,35 @@ class Phase1BacktestTests(unittest.TestCase):
         self.assertEqual(report["matrix_count"], 1)
         self.assertEqual(report["matrix"][0]["artifact_feature_path"].endswith("features\\1m\\BTC-KRW.csv.gz") or report["matrix"][0]["artifact_feature_path"].endswith("features/1m/BTC-KRW.csv.gz"), True)
 
+    def test_realistic_intraday_combine_dedups_and_carries_replay(self) -> None:
+        from corini.realistic_intraday_lab import combine_realistic_intraday_reports
+
+        def chunk(candidate_id: str, score: float, passes: bool, symbol_count: int) -> dict[str, object]:
+            row = {"candidate_id": candidate_id, "base_candidate_id": candidate_id.split("::")[0], "family": "f", "symbol": candidate_id.split("::")[1], "signal_timeframe_minutes": 5, "score": score, "passes_paper_gate": passes, "net_pnl_365d": 1.0, "trade_count_365d": 1, "positive_short_period_count": 0, "walk_forward_positive_ratio": 0.0, "dry_run_net_pnl": 0.0, "rejection_reasons": "" if passes else "x"}
+            return {
+                "matrix": [row],
+                "symbol_count": symbol_count,
+                "candidate_count": 1,
+                "decision": "fallback_to_strategy_review",
+                "replay_logs": [{"candidate_id": candidate_id, "timestamp": "t", "equity": 1.0}],
+                "start_equity": 100,
+            }
+
+        reports = [
+            chunk("a::BTC-KRW", 5.0, False, 30),
+            chunk("b::ETH-KRW", 9.0, False, 30),
+            chunk("a::BTC-KRW", 5.0, False, 30),  # duplicate candidate row
+        ]
+        combined = combine_realistic_intraday_reports(reports, target_paper=3, target_research=10)
+
+        self.assertEqual(combined["matrix_count"], 2)
+        self.assertEqual(combined["duplicate_candidate_row_count"], 1)
+        self.assertEqual(combined["symbol_count"], 90)
+        # Deterministic order: higher score first.
+        self.assertEqual([row["candidate_id"] for row in combined["matrix"]], ["b::ETH-KRW", "a::BTC-KRW"])
+        # Replay logs carried for the selected (research) candidates, deduped set.
+        self.assertEqual({event["candidate_id"] for event in combined["replay_logs"]}, {"a::BTC-KRW", "b::ETH-KRW"})
+
     def test_realistic_intraday_charts_write_korean_svg_report(self) -> None:
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
