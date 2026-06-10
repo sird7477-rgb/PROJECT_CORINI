@@ -1482,6 +1482,74 @@ class Phase1BacktestTests(unittest.TestCase):
         self.assertEqual([trade["timestamp"] for trade in buy_trades], [bars[3].timestamp.isoformat(), bars[5].timestamp.isoformat()])
         self.assertEqual(result.skipped_signal_count, 0)
 
+    def test_realistic_intraday_report_includes_round_trip_metrics(self) -> None:
+        # One winning round trip (take-profit) and one losing round trip (stop).
+        bars = generate_dummy_1m_bars(seed=100, symbol="BTC-KRW", periods=12)
+        bars = [replace(bar, open=100.0, high=100.0, low=100.0, close=100.0, volume=1.0, quote_volume=100.0) for bar in bars]
+        # First spike -> enter at bar 3 open, take-profit hit on bar 3 high.
+        bars[2] = replace(bars[2], close=101.0, high=101.0, quote_volume=1000.0)
+        bars[3] = replace(bars[3], open=100.0, high=110.0, low=100.0, close=105.0)
+        # Second spike -> enter at bar 7 open, stop-loss hit on bar 7 low.
+        bars[6] = replace(bars[6], close=101.0, high=101.0, quote_volume=1000.0)
+        bars[7] = replace(bars[7], open=100.0, high=100.0, low=90.0, close=95.0)
+        candidate = IntradayCandidate(
+            "unit-1m-roundtrips",
+            "volume_spike",
+            "two round trips for metric checks",
+            1,
+            {"lookback": 2, "volume_mult": 5.0, "min_return": 0.005, "take_profit": 0.05, "stop_loss": -0.05, "max_hold_minutes": 2, "order_notional": 25},
+        )
+
+        report = run_event_driven_intraday_candidate(candidate, bars, config=BacktestConfig(start_equity=100, fee_bps=0, slippage_bps=0)).report
+
+        self.assertEqual(report["round_trip_count"], 2)
+        self.assertEqual(report["round_trip_count"], report["trade_count"] // 2)
+        self.assertAlmostEqual(report["win_rate"], 0.5, places=6)
+        self.assertGreater(report["gross_profit"], 0.0)
+        self.assertLess(report["gross_loss"], 0.0)
+        self.assertGreater(report["profit_factor"], 0.0)
+        self.assertGreaterEqual(report["single_trade_net_pnl_share"], 0.0)
+        self.assertLessEqual(report["single_trade_net_pnl_share"], 1.0)
+
+    def test_realistic_artifact_paper_gate_requires_strategy_filter_and_full_metrics(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            started_at = datetime(2026, 6, 10, tzinfo=timezone.utc)
+            btc_path = write_market_data_csv(
+                generate_dummy_1m_bars(seed=100, symbol="BTC-KRW", periods=200, start=started_at),
+                root / "market" / "BTC_KRW",
+            )
+            catalog = {"symbols": [{"symbol": "BTC-KRW", "bar_count": 200, "history_limited": True, "gap_ratio": 0, "market_data_csv": str(btc_path)}]}
+            topn_plan = {"top_n": 50, "lookback_days": 7, "entry_universes": {"2026-06-10": ["BTC-KRW"]}}
+            catalog_path = root / "collection-catalog.json"
+            topn_path = root / "topn-plan.json"
+            catalog_path.write_text(json.dumps(catalog), encoding="utf-8")
+            topn_path.write_text(json.dumps(topn_plan), encoding="utf-8")
+            preprocess = build_realistic_preprocessing_artifacts(
+                PreprocessConfig(run_id="unit-gate", catalog_path=catalog_path, topn_plan_path=topn_path, output_root=root / "preprocessed")
+            )
+
+            report = run_realistic_intraday_lab_from_artifacts(
+                Path(str(preprocess["manifest_path"])),
+                config=BacktestConfig(start_equity=100, fee_bps=10, slippage_bps=10),
+                target_paper=1,
+                target_research=1,
+                max_symbols=1,
+                folds=3,
+                dry_run_bars=60,
+                candidate_ids={"volspike-1m-follow"},
+            )
+
+        row = report["matrix"][0]
+        # Strategy-filter layer is applied on the validated-artifact path.
+        self.assertTrue(row["strategy_filter_applied"])
+        # New gate metric fields are present.
+        for field in ("round_trip_count_365d", "win_rate_365d", "profit_factor_365d", "single_trade_net_pnl_share_365d", "return_on_seed_365d"):
+            self.assertIn(field, row)
+        # A 200-bar history symbol cannot clear the 365d gate.
+        self.assertFalse(row["passes_paper_gate"])
+        self.assertEqual(len(report["paper_candidates"]), 0)
+
     def test_realistic_intraday_lab_writes_fallback_report_from_catalog(self) -> None:
         with TemporaryDirectory() as temp_dir:
             output_dir = Path(temp_dir)

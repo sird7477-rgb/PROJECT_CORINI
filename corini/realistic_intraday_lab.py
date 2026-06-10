@@ -4,7 +4,7 @@ import csv
 import gzip
 import json
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from corini.backtest import BacktestConfig, Trade
@@ -15,6 +15,26 @@ from corini.realistic_artifacts import validate_artifact_manifest
 
 PERIOD_DAYS = (30, 90, 180, 365)
 ALLOWED_SIGNAL_TIMEFRAMES = (1, 5, 15, 30, 60)
+PROFIT_FACTOR_CAP = 1000.0
+
+
+@dataclass(frozen=True)
+class PaperGateThresholds:
+    """v1 paper-candidate promotion gate, per
+    docs/specs/realistic-intraday-preprocessing-and-gates-spec.md."""
+
+    min_net_pnl_365: float = 15.0
+    min_return_on_seed_365: float = 0.15
+    max_worst_drawdown: float = 0.15
+    min_round_trips_365: int = 50
+    min_walk_forward_positive_ratio: float = 0.60
+    min_walk_forward_min_net_pnl: float = -3.0
+    min_profit_factor: float = 1.20
+    min_win_rate: float = 0.42
+    max_single_trade_net_pnl_share: float = 0.35
+
+
+DEFAULT_PAPER_GATE = PaperGateThresholds()
 
 
 @dataclass(frozen=True)
@@ -24,10 +44,38 @@ class IntradayCandidate:
     hypothesis: str
     signal_timeframe_minutes: int
     params: dict[str, float | int | str]
+    strategy_filter: dict[str, object] | None = None
 
     def __post_init__(self) -> None:
         if self.signal_timeframe_minutes not in ALLOWED_SIGNAL_TIMEFRAMES:
             raise ValueError("signal_timeframe_minutes must be 1, 5, 15, 30, or 60")
+
+
+# Per-family strategy-specific filter layer. These only add restrictions on top
+# of the common filters (they never relax them), so a candidate can declare the
+# market regimes it is allowed to enter and the report can record
+# strategy_filter_applied=true. Allowed regimes are a subset of the regimes the
+# common gate already permits (bull/range); bear and high_volatility stay blocked.
+_FAMILY_STRATEGY_FILTERS: dict[str, dict[str, object]] = {
+    "breakout": {"allowed_market_regimes": ["bull", "range"]},
+    "momentum": {"allowed_market_regimes": ["bull"]},
+    "pullback": {"allowed_market_regimes": ["bull", "range"]},
+    "mean_reversion": {"allowed_market_regimes": ["range"]},
+    "volume_spike": {"allowed_market_regimes": ["bull", "range"]},
+    "volume_spike_reversal": {"allowed_market_regimes": ["range"]},
+}
+
+
+def _strategy_filter_for_family(family: str) -> dict[str, object]:
+    allowed = list(_FAMILY_STRATEGY_FILTERS.get(family, {}).get("allowed_market_regimes", ["bull", "range"]))
+    return {
+        "strategy_filter_applied": True,
+        "allowed_market_regimes": allowed,
+        "blocked_market_regimes": ["bear", "high_volatility", "low_liquidity", "missing"],
+        "required_btc_trend_state": "ok",
+        "max_btc_volatility_state": "ok",
+        "min_market_breadth_state": "ok",
+    }
 
 
 @dataclass(frozen=True)
@@ -62,6 +110,11 @@ class EventBacktestResult:
 
 
 def default_realistic_intraday_candidates() -> list[IntradayCandidate]:
+    candidates = _default_realistic_intraday_candidates_unfiltered()
+    return [replace(candidate, strategy_filter=_strategy_filter_for_family(candidate.family)) for candidate in candidates]
+
+
+def _default_realistic_intraday_candidates_unfiltered() -> list[IntradayCandidate]:
     return [
         IntradayCandidate("bo-5m-volume-follow", "breakout", "5m range breakout with quote-volume confirmation.", 5, {"lookback": 36, "volume_mult": 2.2, "take_profit": 0.011, "stop_loss": -0.007, "max_hold_minutes": 90, "order_notional": 25}),
         IntradayCandidate("bo-15m-volume-follow", "breakout", "15m range breakout with wider target and bounded hold.", 15, {"lookback": 32, "volume_mult": 1.9, "take_profit": 0.018, "stop_loss": -0.010, "max_hold_minutes": 180, "order_notional": 25}),
@@ -88,9 +141,7 @@ def run_realistic_intraday_lab_from_catalog(
     symbol_offset: int = 0,
     folds: int = 4,
     dry_run_bars: int = 1440,
-    max_drawdown: float = 0.20,
-    min_trades_365: int = 30,
-    min_net_pnl_365: float = 0.0,
+    gate: PaperGateThresholds = DEFAULT_PAPER_GATE,
     candidate_ids: set[str] | None = None,
 ) -> dict[str, object]:
     candidates = [
@@ -117,11 +168,12 @@ def run_realistic_intraday_lab_from_catalog(
                 config=config,
                 folds=folds,
                 dry_run_bars=dry_run_bars,
-                max_drawdown=max_drawdown,
-                min_trades_365=min_trades_365,
-                min_net_pnl_365=min_net_pnl_365,
                 history_limited=bool(symbol_row.get("history_limited", False)),
                 available_bar_count=int(symbol_row.get("bar_count", len(bars))),
+                gate=gate,
+                # Legacy catalog-direct path is research-only: common/market-state
+                # gating and strategy filters are not applied, so no paper claim.
+                strategy_filter_applied=False,
             )
             matrix.append(row)
             if not bool(row["passes_paper_gate"]):
@@ -167,9 +219,7 @@ def run_realistic_intraday_lab_from_artifacts(
     symbol_offset: int = 0,
     folds: int = 4,
     dry_run_bars: int = 1440,
-    max_drawdown: float = 0.20,
-    min_trades_365: int = 30,
-    min_net_pnl_365: float = 0.0,
+    gate: PaperGateThresholds = DEFAULT_PAPER_GATE,
     candidate_ids: set[str] | None = None,
 ) -> dict[str, object]:
     validation = validate_artifact_manifest(manifest_path)
@@ -195,15 +245,17 @@ def run_realistic_intraday_lab_from_artifacts(
         selected_files = selected_files[:max_symbols]
     history_limited = _artifact_history_limited_by_symbol(root / "quality" / "data-quality-summary.csv")
     state_allowed_timestamps = _artifact_state_allowed_timestamps(root)
+    regime_by_timestamp = _artifact_regime_by_timestamp(root)
     matrix: list[dict[str, object]] = []
     review_queue: list[dict[str, object]] = []
     for symbol, feature_path in selected_files:
         bars, common_allowed_indices = _load_fast_feature_bars(feature_path, symbol=symbol)
         grouped = {timeframe: aggregate_1m_bars(bars, timeframe) for timeframe in sorted({candidate.signal_timeframe_minutes for candidate in candidates})}
+        common_and_state_allowed = {index for index in common_allowed_indices if bars[index].timestamp in state_allowed_timestamps}
         for candidate in candidates:
             signal_exec_indices = _signal_execution_indices(candidate, grouped[candidate.signal_timeframe_minutes], len(bars))
-            common_and_state_allowed = {index for index in common_allowed_indices if bars[index].timestamp in state_allowed_timestamps}
-            gated_indices = signal_exec_indices.intersection(common_and_state_allowed)
+            strategy_allowed = _strategy_filter_allowed_indices(candidate, common_and_state_allowed, bars, regime_by_timestamp)
+            gated_indices = signal_exec_indices.intersection(strategy_allowed)
             row = _evaluate_candidate_symbol(
                 candidate,
                 symbol=symbol,
@@ -212,14 +264,14 @@ def run_realistic_intraday_lab_from_artifacts(
                 config=config,
                 folds=folds,
                 dry_run_bars=dry_run_bars,
-                max_drawdown=max_drawdown,
-                min_trades_365=min_trades_365,
-                min_net_pnl_365=min_net_pnl_365,
                 history_limited=history_limited.get(symbol, False),
                 available_bar_count=len(bars),
+                gate=gate,
+                strategy_filter_applied=candidate.strategy_filter is not None,
             )
             row["artifact_feature_path"] = str(feature_path)
-            row["common_filter_gated_signal_count"] = len(signal_exec_indices) - len(gated_indices)
+            row["common_filter_gated_signal_count"] = len(signal_exec_indices) - len(signal_exec_indices.intersection(common_and_state_allowed))
+            row["strategy_filter_gated_signal_count"] = len(signal_exec_indices.intersection(common_and_state_allowed)) - len(gated_indices)
             row["state_allowed_timestamp_count"] = len(state_allowed_timestamps)
             matrix.append(row)
             if not bool(row["passes_paper_gate"]):
@@ -234,6 +286,7 @@ def run_realistic_intraday_lab_from_artifacts(
         candidates=candidates,
         config=config,
         state_allowed_timestamps=state_allowed_timestamps,
+        regime_by_timestamp=regime_by_timestamp,
     )
     return {
         "mode": "analysis_only",
@@ -406,11 +459,10 @@ def _evaluate_candidate_symbol(
     config: BacktestConfig,
     folds: int,
     dry_run_bars: int,
-    max_drawdown: float,
-    min_trades_365: int,
-    min_net_pnl_365: float,
     history_limited: bool,
     available_bar_count: int,
+    gate: PaperGateThresholds = DEFAULT_PAPER_GATE,
+    strategy_filter_applied: bool = False,
 ) -> dict[str, object]:
     period_reports: dict[int, dict[str, object] | None] = {}
     signal_counts: dict[int, int] = {}
@@ -475,21 +527,39 @@ def _evaluate_candidate_symbol(
     worst_drawdown = max(period_drawdowns + [float(report["max_drawdown"]) for report in fold_reports], default=1.0)
     net_365 = float(report_365["net_pnl"]) if report_365 else 0.0
     trade_count_365 = int(report_365["trade_count"]) if report_365 else 0
+    round_trip_count_365 = int(report_365["round_trip_count"]) if report_365 else 0
+    win_rate_365 = float(report_365["win_rate"]) if report_365 else 0.0
+    profit_factor_365 = float(report_365["profit_factor"]) if report_365 else 0.0
+    single_trade_share_365 = float(report_365["single_trade_net_pnl_share"]) if report_365 else 1.0
+    return_on_seed_365 = (net_365 / config.start_equity) if config.start_equity else 0.0
 
-    if report_365 is None or net_365 <= min_net_pnl_365:
+    # Full v1 paper-candidate promotion gate.
+    if report_365 is None or net_365 < gate.min_net_pnl_365:
         reasons.append("365d_net_pnl_below_minimum")
-    if positive_short_periods < 2:
-        reasons.append("short_period_positive_count_below_2")
-    if worst_drawdown > max_drawdown:
+    if return_on_seed_365 < gate.min_return_on_seed_365:
+        reasons.append("365d_return_on_seed_below_minimum")
+    if positive_short_periods < 3:
+        reasons.append("short_period_net_pnl_not_all_positive")
+    if worst_drawdown > gate.max_worst_drawdown:
         reasons.append("max_drawdown_above_limit")
-    if trade_count_365 < min_trades_365:
-        reasons.append("365d_trade_count_below_minimum")
-    if fold_positive_ratio < 0.60:
-        reasons.append("walk_forward_positive_ratio_below_0_60")
-    if dry_report is None or float(dry_report["net_pnl"]) <= 0 or int(dry_report["trade_count"]) < 1:
+    if round_trip_count_365 < gate.min_round_trips_365:
+        reasons.append("365d_round_trip_count_below_minimum")
+    if fold_positive_ratio < gate.min_walk_forward_positive_ratio:
+        reasons.append("walk_forward_positive_ratio_below_minimum")
+    if fold_min_net < gate.min_walk_forward_min_net_pnl:
+        reasons.append("walk_forward_min_net_pnl_below_minimum")
+    if profit_factor_365 < gate.min_profit_factor:
+        reasons.append("profit_factor_below_minimum")
+    if win_rate_365 < gate.min_win_rate:
+        reasons.append("win_rate_below_minimum")
+    if single_trade_share_365 > gate.max_single_trade_net_pnl_share:
+        reasons.append("single_trade_net_pnl_share_above_maximum")
+    if dry_report is None or float(dry_report["net_pnl"]) < 0 or int(dry_report["trade_count"]) < 1:
         reasons.append("dry_run_not_positive_or_no_trade")
     if history_limited:
         reasons.append("history_limited_symbol")
+    if not strategy_filter_applied:
+        reasons.append("missing_strategy_filter")
 
     return {
         "candidate_id": f"{candidate.candidate_id}::{symbol}",
@@ -500,14 +570,20 @@ def _evaluate_candidate_symbol(
         "signal_timeframe_minutes": candidate.signal_timeframe_minutes,
         "execution_timeframe_minutes": 1,
         "execution_model": "next_1m_open_with_fee_slippage",
+        "strategy_filter_applied": strategy_filter_applied,
         "history_limited": history_limited,
         "available_1m_bar_count": available_bar_count,
         "net_pnl_30d": _metric(period_reports[30], "net_pnl"),
         "net_pnl_90d": _metric(period_reports[90], "net_pnl"),
         "net_pnl_180d": _metric(period_reports[180], "net_pnl"),
         "net_pnl_365d": _metric(period_reports[365], "net_pnl"),
+        "return_on_seed_365d": round(return_on_seed_365, 8),
         "end_equity_365d": _metric(period_reports[365], "end_equity"),
         "trade_count_365d": trade_count_365,
+        "round_trip_count_365d": round_trip_count_365,
+        "win_rate_365d": round(win_rate_365, 8),
+        "profit_factor_365d": round(profit_factor_365, 8),
+        "single_trade_net_pnl_share_365d": round(single_trade_share_365, 8),
         "signal_count_365d": signal_counts[365],
         "skipped_signal_count_365d": skipped_signal_counts[365],
         "positive_short_period_count": positive_short_periods,
@@ -539,6 +615,7 @@ def _simulate_candidate(
     max_drawdown = 0.0
     trades: list[Trade] = []
     equity_events: list[dict[str, object]] = []
+    round_trip_pnls: list[float] = []
     trade_count = 0
     skipped_signals = 0
     params = candidate.params
@@ -610,6 +687,9 @@ def _simulate_candidate(
         cash += exit_notional - exit_fee
         gross_pnl += exit_notional - entry_notional
         fees_paid += exit_fee
+        # Completed round-trip net PnL after fees on both legs. Promotion-gate
+        # metrics (win rate, profit factor, single-trade share) use these.
+        round_trip_pnls.append((exit_notional - exit_fee) - (entry_notional + entry_fee))
         trade_count += 1
         if include_trades:
             trades.append(_trade("sell", exit_bar, exit_price, quantity, exit_fee))
@@ -627,6 +707,24 @@ def _simulate_candidate(
                 )
             )
 
+    round_trip_count = len(round_trip_pnls)
+    wins = [pnl for pnl in round_trip_pnls if pnl > 0]
+    gross_profit = sum(wins)
+    gross_loss = sum(pnl for pnl in round_trip_pnls if pnl < 0)
+    total_round_trip_net = sum(round_trip_pnls)
+    win_rate = (len(wins) / round_trip_count) if round_trip_count else 0.0
+    if gross_loss < 0:
+        profit_factor = min(gross_profit / abs(gross_loss), PROFIT_FACTOR_CAP)
+    elif gross_profit > 0:
+        # No losing round trips: cap instead of infinity so JSON/CSV stay clean.
+        profit_factor = PROFIT_FACTOR_CAP
+    else:
+        profit_factor = 0.0
+    if abs(total_round_trip_net) > 0:
+        single_trade_net_pnl_share = max((abs(pnl) for pnl in round_trip_pnls), default=0.0) / abs(total_round_trip_net)
+    else:
+        # Spec: when total net is zero the single-trade-share gate fails.
+        single_trade_net_pnl_share = 1.0
     return EventBacktestResult(
         report={
             "strategy": candidate.family,
@@ -634,6 +732,12 @@ def _simulate_candidate(
             "signal_timeframe_minutes": candidate.signal_timeframe_minutes,
             "execution_timeframe_minutes": 1,
             "trade_count": trade_count,
+            "round_trip_count": round_trip_count,
+            "win_rate": round(win_rate, 8),
+            "gross_profit": round(gross_profit, 8),
+            "gross_loss": round(gross_loss, 8),
+            "single_trade_net_pnl_share": round(single_trade_net_pnl_share, 8),
+            "profit_factor": round(profit_factor, 8),
             "gross_pnl": round(gross_pnl, 8),
             "net_pnl": round(cash - config.start_equity, 8),
             "max_drawdown": round(max_drawdown, 8),
@@ -786,12 +890,16 @@ def _review_row(row: dict[str, object]) -> dict[str, object]:
 
 
 def _next_action(reasons: str) -> str:
-    if "365d_net_pnl_below_minimum" in reasons:
+    if "365d_net_pnl_below_minimum" in reasons or "365d_return_on_seed_below_minimum" in reasons:
         return "rehypothesis_entry_exit_or_regime_filter"
     if "dry_run_not_positive_or_no_trade" in reasons:
         return "recent_market_threshold_review"
-    if "365d_trade_count_below_minimum" in reasons:
+    if "365d_round_trip_count_below_minimum" in reasons:
         return "lower_threshold_or_faster_timeframe_review"
+    if "profit_factor_below_minimum" in reasons or "win_rate_below_minimum" in reasons:
+        return "entry_exit_edge_review"
+    if "single_trade_net_pnl_share_above_maximum" in reasons:
+        return "diversify_or_position_sizing_review"
     if "max_drawdown_above_limit" in reasons:
         return "risk_stop_position_sizing_review"
     return "parameter_expansion_review"
@@ -883,7 +991,9 @@ def _build_artifact_replay_logs(
     candidates: list[IntradayCandidate],
     config: BacktestConfig,
     state_allowed_timestamps: set[str],
+    regime_by_timestamp: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
+    regime_by_timestamp = regime_by_timestamp or {}
     candidate_by_id = {candidate.candidate_id: candidate for candidate in candidates}
     replay_rows: list[dict[str, object]] = []
     seen: set[str] = set()
@@ -905,10 +1015,11 @@ def _build_artifact_replay_logs(
         signal_bars = aggregate_1m_bars(bars, candidate.signal_timeframe_minutes)
         signal_exec_indices = _signal_execution_indices(candidate, signal_bars, len(bars))
         common_and_state_allowed = {index for index in common_allowed_indices if bars[index].timestamp in state_allowed_timestamps}
+        strategy_allowed = _strategy_filter_allowed_indices(candidate, common_and_state_allowed, bars, regime_by_timestamp)
         result = _simulate_candidate(
             candidate,
             bars,
-            signal_exec_indices.intersection(common_and_state_allowed),
+            signal_exec_indices.intersection(strategy_allowed),
             config=config,
             include_trades=True,
         )
@@ -967,6 +1078,30 @@ def _artifact_state_allowed_timestamps(root: Path) -> set[str]:
             continue
         allowed.add(timestamp)
     return allowed
+
+
+def _artifact_regime_by_timestamp(root: Path) -> dict[str, str]:
+    market_state = _load_state_by_timestamp(root / "market" / "market-state-1m.csv.gz")
+    return {timestamp: str(row.get("market_regime", "")) for timestamp, row in market_state.items()}
+
+
+def _strategy_filter_allowed_indices(
+    candidate: IntradayCandidate,
+    base_allowed_indices: set[int],
+    bars: list[FastMinuteBar],
+    regime_by_timestamp: dict[str, str],
+) -> set[int]:
+    """Restrict already common-and-state-allowed entry indices to the candidate's
+    strategy-specific allowed market regimes. Strategy filters only add
+    restrictions on top of the common gate; they never relax it."""
+    strategy_filter = candidate.strategy_filter
+    if not strategy_filter:
+        return base_allowed_indices
+    allowed_regimes = strategy_filter.get("allowed_market_regimes")
+    if not allowed_regimes:
+        return base_allowed_indices
+    allowed_set = set(allowed_regimes)
+    return {index for index in base_allowed_indices if regime_by_timestamp.get(bars[index].timestamp) in allowed_set}
 
 
 def _load_state_by_timestamp(path: Path) -> dict[str, dict[str, str]]:

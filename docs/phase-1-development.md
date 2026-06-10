@@ -305,6 +305,25 @@ scaffold work.
   Until it finishes and validates `ready`, no new paper-candidate claim is valid.
   Remaining pipeline: validate -> chunked artifact lab -> deterministic combine
   -> candidate matrix/review queue -> graphical report -> verify/review-gate.
+- Paper-gate + strategy-filter implementation checkpoint:
+  the artifact lab now applies the full v1 paper-candidate promotion gate
+  (`PaperGateThresholds`): 365d net_pnl >= 15, return_on_seed >= 15%, worst
+  drawdown <= 0.15, completed round trips >= 50, 30/90/180d net all > 0,
+  walk-forward positive ratio >= 0.60 and min net >= -3, profit_factor >= 1.20,
+  win_rate >= 0.42, single-trade net-PnL share <= 0.35, dry-run non-negative,
+  not history-limited, and strategy_filter_applied. `_simulate_candidate` now
+  emits completed round-trip metrics (win_rate, profit_factor, gross
+  profit/loss, single-trade share). A per-family strategy-filter layer restricts
+  entries to allowed market regimes using the real per-timestamp market-state
+  artifact and records `strategy_filter_applied`; the legacy catalog-direct path
+  stays `strategy_filter_applied=false` and research-only. New tests cover the
+  round-trip metrics and the strengthened gate.
+- Graphical report checkpoint:
+  `corini/realistic_intraday_charts.py` now renders a fuller human report on a
+  1,000,000 KRW seed scale: per-candidate equity curves, cumulative return, max
+  drawdown, round-trip trade count, win rate, concurrent held-position changes,
+  rejection-reason frequency, and a key-metrics table with the paper-gate
+  decision banner in `index.html`.
 - Spec/plan doc location:
   the realistic-intraday and market-data spec/plan docs were moved under
   `docs/specs/` (the doc-budget exempt content area already used for
