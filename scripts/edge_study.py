@@ -79,6 +79,17 @@ def feature_buckets(row, regime, btc_ok):
     }
 
 
+def relational_feature_buckets(row, btc_ret60, btc_vol60, breadth):
+    own_ret60 = float(row.get("return_60m") or 0.0)
+    rel = own_ret60 - btc_ret60  # relative strength vs BTC over 60m
+    return {
+        "rel_strength_vs_btc_60m": signed_ret_bucket(rel),
+        "btc_return_60m": signed_ret_bucket(btc_ret60),
+        "btc_volatility_60m": vol_b(btc_vol60),
+        "market_breadth_60m": mag_bucket(breadth, (0.35, 0.5, 0.65, 1e9), ("1_weak<35", "2_soft35-50", "3_firm50-65", "4_strong>65")),
+    }
+
+
 def add(agg, feat, split, bucket, h, y):
     d = agg.setdefault(feat, {}).setdefault(split, {}).setdefault(bucket, {}).setdefault(str(h), [0, 0.0, 0.0])
     d[0] += 1; d[1] += y; d[2] += y * y
@@ -90,6 +101,7 @@ def main() -> int:
     ap.add_argument("--output-dir", required=True, type=Path)
     ap.add_argument("--train-frac", type=float, default=0.6)
     ap.add_argument("--stride", type=int, default=5, help="sample every Nth bar (adjacent forward returns are autocorrelated, so striding gives near-independent samples and is faster)")
+    ap.add_argument("--feature-set", default="own", choices=["own", "relational"], help="own = single-symbol OHLCV features (C); relational = BTC-relative / market-context features (B)")
     args = ap.parse_args()
 
     val = validate_artifact_manifest(args.manifest_path)
@@ -124,6 +136,8 @@ def main() -> int:
 
     _, regime_map = _artifact_state_and_regime(root)
     btc_ok_map = {}
+    btc_ret60_map = {}
+    btc_vol60_map = {}
     bpath = root / "market" / "btc-state-1m.csv.gz"
     if bpath.exists():
         with gzip.open(bpath, "rt", newline="", encoding="utf-8") as h:
@@ -131,6 +145,18 @@ def main() -> int:
                 ts = r.get("timestamp_utc")
                 if ts:
                     btc_ok_map[ts] = (r.get("btc_trend_state") == "ok" and r.get("btc_volatility_state") == "ok")
+                    if args.feature_set == "relational":
+                        btc_ret60_map[ts] = float(r.get("btc_return_60m") or 0.0)
+                        btc_vol60_map[ts] = float(r.get("btc_realized_volatility_60m") or 0.0)
+    breadth_map = {}
+    if args.feature_set == "relational":
+        mpath = root / "market" / "market-state-1m.csv.gz"
+        if mpath.exists():
+            with gzip.open(mpath, "rt", newline="", encoding="utf-8") as h:
+                for r in csv.DictReader(h):
+                    ts = r.get("timestamp_utc")
+                    if ts:
+                        breadth_map[ts] = float(r.get("market_breadth_60m") or 0.0)
 
     for n, (sym, path) in enumerate(files, 1):
         if sym in done:
@@ -150,7 +176,10 @@ def main() -> int:
             if entry <= 0:
                 continue
             split = "train" if i < split_idx else "test"
-            fb = feature_buckets(rows[i], regime_map.get(ts, "unknown"), btc_ok_map.get(ts, False))
+            if args.feature_set == "relational":
+                fb = relational_feature_buckets(rows[i], btc_ret60_map.get(ts, 0.0), btc_vol60_map.get(ts, 0.0), breadth_map.get(ts, 0.0))
+            else:
+                fb = feature_buckets(rows[i], regime_map.get(ts, "unknown"), btc_ok_map.get(ts, False))
             for h in HORIZONS:
                 exit_open = opens[i + 1 + h]
                 y = (exit_open / entry - 1.0) - COST  # net forward return
