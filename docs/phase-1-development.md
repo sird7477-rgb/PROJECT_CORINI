@@ -350,6 +350,17 @@ scaffold work.
   selectable via `--candidate-set v1|v2|all`. Run as a parallel artifact-lab pass
   over the same artifacts. Outputs and the trade-pattern tables live under the
   git-ignored reports tree.
+- Statistical edge-study checkpoint:
+  v2 vs v1 comparison showed v2 cut losses (avg net -8.8 -> -3.6, winners 5.4% ->
+  18%) purely by trading less, but per-trade expectancy stayed negative (v1
+  -0.110, v2 -0.114 seed units/round trip), walk-forward persistence was near
+  zero, and symbol trade-count correlated -0.95 to -0.99 with net (the system
+  trades most where it loses most). Portfolio aggregation cannot rescue a
+  negative, non-persistent per-trade expectancy. `scripts/edge_study.py` measures
+  this directly: net forward returns (next-open entry, h-min exit, 20bps cost) at
+  5/15/30/60m, conditional mean per entry-feature bucket, train(60%)/test(40%)
+  split; an edge must beat cost AND keep sign out-of-sample. This reframes the
+  search from guess-a-strategy-then-backtest to measure-edge-first.
 - Spec/plan doc location:
   the realistic-intraday and market-data spec/plan docs were moved under
   `docs/specs/` (the doc-budget exempt content area already used for
