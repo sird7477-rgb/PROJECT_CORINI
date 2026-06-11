@@ -1643,6 +1643,24 @@ class Phase1BacktestTests(unittest.TestCase):
         self.assertEqual(report["matrix_count"], 1)
         self.assertEqual(report["matrix"][0]["artifact_feature_path"].endswith("features\\1m\\BTC-KRW.csv.gz") or report["matrix"][0]["artifact_feature_path"].endswith("features/1m/BTC-KRW.csv.gz"), True)
 
+    def test_trailing_stop_exits_on_pullback_from_peak(self) -> None:
+        bars = generate_dummy_1m_bars(seed=100, symbol="BTC-KRW", periods=8)
+        bars = [replace(b, open=100.0, high=100.0, low=100.0, close=100.0, volume=1.0, quote_volume=100.0) for b in bars]
+        bars[2] = replace(bars[2], close=101.0, high=101.0, quote_volume=1000.0)  # spike -> entry at bar 3
+        bars[3] = replace(bars[3], open=100.0, high=100.0, low=100.0, close=100.0)
+        bars[4] = replace(bars[4], open=100.0, high=110.0, low=100.0, close=109.0)  # peak 110
+        bars[5] = replace(bars[5], open=108.0, high=108.0, low=105.0, close=105.0)  # 105 <= 110*0.97 -> trail exit
+        candidate = IntradayCandidate(
+            "trail-unit", "volume_spike", "unit", 1,
+            {"lookback": 2, "volume_mult": 5.0, "min_return": 0.005, "take_profit": 9.99, "stop_loss": -0.5, "trailing_stop_pct": 0.03, "max_hold_minutes": 5, "order_notional": 25},
+        )
+        report = run_event_driven_intraday_candidate(candidate, bars, config=BacktestConfig(start_equity=100, fee_bps=0, slippage_bps=0)).report
+        rt = report["round_trips"]
+        self.assertEqual(len(rt), 1)
+        self.assertEqual(rt[0]["exit_reason"], "trailing")
+        # exited near peak(110)*(1-0.03)=106.7, well above entry 100 -> captured the run.
+        self.assertGreater(report["net_pnl"], 0.0)
+
     def test_hypothesis_v2_candidates_are_contrarian_with_asymmetric_rr(self) -> None:
         from corini.realistic_intraday_lab import hypothesis_candidates_v2, resolve_candidate_set
 

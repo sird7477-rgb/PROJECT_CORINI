@@ -698,6 +698,13 @@ def _simulate_candidate(
     max_hold_minutes = int(params.get("max_hold_minutes", 60))
     take_profit = float(params.get("take_profit", 0.02))
     stop_loss = float(params.get("stop_loss", -0.01))
+    # Optional trailing stop: when set (>0), exit when price falls trailing_pct
+    # from the highest high since entry. take_profit can be disabled by setting it
+    # large (>= 1.0) so winners run under the trail. Backward compatible: absent
+    # trailing_stop_pct reproduces the fixed stop/take behaviour exactly.
+    trailing_raw = params.get("trailing_stop_pct")
+    trailing_pct = float(trailing_raw) if trailing_raw not in (None, "", 0, 0.0) else None
+    take_enabled = take_profit < 1.0
     signal_indices = sorted(index for index in signal_exec_indices if 0 <= index < len(bars))
     signal_pointer = 0
 
@@ -738,6 +745,7 @@ def _simulate_candidate(
         exit_index = last_hold_index
         exit_price = bars[last_hold_index].open * (1 - slippage_rate) if last_hold_index < len(bars) - 1 else bars[last_hold_index].close * (1 - slippage_rate)
         exit_reason = "max_hold"
+        price_peak = entry_price
 
         for index in range(entry_index, last_hold_index + 1):
             bar = bars[index]
@@ -745,16 +753,27 @@ def _simulate_candidate(
             peak_equity = max(peak_equity, equity)
             if peak_equity > 0:
                 max_drawdown = max(max_drawdown, (peak_equity - equity) / peak_equity)
+            # Conservative same-bar priority: hard stop, then trailing, then take.
+            # Trailing uses the peak through the prior bar (no intrabar lookahead).
             if bar.low <= stop_price:
                 exit_index = index
                 exit_price = stop_price * (1 - slippage_rate)
                 exit_reason = "stop"
                 break
-            if bar.high >= take_price:
+            if trailing_pct is not None and index > entry_index:
+                trail_price = price_peak * (1 - trailing_pct)
+                if bar.low <= trail_price:
+                    exit_index = index
+                    exit_price = trail_price * (1 - slippage_rate)
+                    exit_reason = "trailing"
+                    break
+            if take_enabled and bar.high >= take_price:
                 exit_index = index
                 exit_price = take_price * (1 - slippage_rate)
                 exit_reason = "take"
                 break
+            if bar.high > price_peak:
+                price_peak = bar.high
 
         while signal_pointer < len(signal_indices) and signal_indices[signal_pointer] <= exit_index:
             skipped_signals += 1
