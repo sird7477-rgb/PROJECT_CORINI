@@ -131,6 +131,52 @@ def _default_realistic_intraday_candidates_unfiltered() -> list[IntradayCandidat
     ]
 
 
+def _range_only_filter() -> dict[str, object]:
+    return {
+        "strategy_filter_applied": True,
+        "allowed_market_regimes": ["range"],
+        "blocked_market_regimes": ["bull", "bear", "high_volatility", "low_liquidity", "missing"],
+        "required_btc_trend_state": "ok",
+        "max_btc_volatility_state": "ok",
+        "min_market_breadth_state": "ok",
+    }
+
+
+def hypothesis_candidates_v2() -> list[IntradayCandidate]:
+    """Data-driven v2 hypotheses from the v1 full-run trade-level analysis:
+    v1 lost because reward<=risk+cost (needed ~58% wins, got ~33%) and entries had
+    no directional edge. The only relative edge was contrarian / range / buy-weakness
+    / longer holds. v2 therefore uses asymmetric reward:risk (take >= ~2.5x stop),
+    contrarian entries, range-regime-only, 15-60m triggers, and longer max-hold."""
+    rng = _range_only_filter()
+    return [
+        # Mean-reversion: buy deep drops, let the bounce run, wide asymmetric R/R.
+        IntradayCandidate("revert-15m-deep-v2", "mean_reversion", "15m deep-drop reversion, take >> stop.", 15, {"lookback": 16, "entry_pct": -0.035, "take_profit": 0.030, "stop_loss": -0.012, "max_hold_minutes": 360, "order_notional": 25}, strategy_filter=rng),
+        IntradayCandidate("revert-30m-deep-v2", "mean_reversion", "30m deeper-drop reversion with wider target.", 30, {"lookback": 12, "entry_pct": -0.045, "take_profit": 0.040, "stop_loss": -0.015, "max_hold_minutes": 600, "order_notional": 25}, strategy_filter=rng),
+        IntradayCandidate("revert-60m-capitulation-v2", "mean_reversion", "60m capitulation reversion, long hold.", 60, {"lookback": 8, "entry_pct": -0.060, "take_profit": 0.050, "stop_loss": -0.020, "max_hold_minutes": 720, "order_notional": 25}),
+        # Exhaustion fade (volume_spike_reversal won relatively in v1): fade weak high-volume drops.
+        IntradayCandidate("fade-5m-drop-v2", "volume_spike_reversal", "5m high-volume drop fade, asymmetric R/R.", 5, {"lookback": 36, "volume_mult": 4.0, "max_return": -0.012, "take_profit": 0.018, "stop_loss": -0.009, "max_hold_minutes": 120, "order_notional": 25}, strategy_filter=rng),
+        IntradayCandidate("fade-15m-exhaustion-v2", "volume_spike_reversal", "15m exhaustion fade, wide target.", 15, {"lookback": 24, "volume_mult": 3.0, "max_return": -0.010, "take_profit": 0.025, "stop_loss": -0.012, "max_hold_minutes": 240, "order_notional": 25}, strategy_filter=rng),
+        # New mechanic worth examining: buy near the rolling low inside a range.
+        IntradayCandidate("range-fade-30m-v2", "range_fade", "30m buy near rolling low in range regime.", 30, {"lookback": 24, "low_pct": 0.010, "take_profit": 0.030, "stop_loss": -0.015, "max_hold_minutes": 480, "order_notional": 25}, strategy_filter=rng),
+        IntradayCandidate("range-fade-60m-v2", "range_fade", "60m buy near rolling low, long hold.", 60, {"lookback": 18, "low_pct": 0.015, "take_profit": 0.045, "stop_loss": -0.018, "max_hold_minutes": 720, "order_notional": 25}, strategy_filter=rng),
+        # Control: pullback (least-bad trend family in v1) but with R/R fixed, to test
+        # whether asymmetric reward alone rescues a trend-following entry.
+        IntradayCandidate("pullback-60m-wideRR-v2", "pullback", "60m pullback with take>>stop (R/R fix test).", 60, {"trend": 12, "pullback_pct": -0.020, "take_profit": 0.045, "stop_loss": -0.015, "max_hold_minutes": 720, "order_notional": 25}),
+    ]
+
+
+def resolve_candidate_set(name: str) -> list[IntradayCandidate]:
+    name = (name or "v1").strip().lower()
+    if name == "v1":
+        return default_realistic_intraday_candidates()
+    if name == "v2":
+        return hypothesis_candidates_v2()
+    if name == "all":
+        return [*default_realistic_intraday_candidates(), *hypothesis_candidates_v2()]
+    raise ValueError(f"unknown candidate set: {name}")
+
+
 def run_realistic_intraday_lab_from_catalog(
     catalog: dict[str, object],
     *,
@@ -221,6 +267,7 @@ def run_realistic_intraday_lab_from_artifacts(
     dry_run_bars: int = 1440,
     gate: PaperGateThresholds = DEFAULT_PAPER_GATE,
     candidate_ids: set[str] | None = None,
+    candidate_set: list[IntradayCandidate] | None = None,
 ) -> dict[str, object]:
     validation = validate_artifact_manifest(manifest_path)
     if not validation.ready:
@@ -233,9 +280,10 @@ def run_realistic_intraday_lab_from_artifacts(
         )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     root = manifest_path.parent
+    base_candidates = candidate_set if candidate_set is not None else default_realistic_intraday_candidates()
     candidates = [
         candidate
-        for candidate in default_realistic_intraday_candidates()
+        for candidate in base_candidates
         if candidate_ids is None or candidate.candidate_id in candidate_ids
     ]
     _assert_intraday_candidates(candidates)
@@ -643,6 +691,7 @@ def _simulate_candidate(
     trades: list[Trade] = []
     equity_events: list[dict[str, object]] = []
     round_trip_pnls: list[float] = []
+    round_trips: list[dict[str, object]] = []
     trade_count = 0
     skipped_signals = 0
     params = candidate.params
@@ -688,6 +737,7 @@ def _simulate_candidate(
         last_hold_index = min(len(bars) - 1, entry_index + max_hold_minutes)
         exit_index = last_hold_index
         exit_price = bars[last_hold_index].open * (1 - slippage_rate) if last_hold_index < len(bars) - 1 else bars[last_hold_index].close * (1 - slippage_rate)
+        exit_reason = "max_hold"
 
         for index in range(entry_index, last_hold_index + 1):
             bar = bars[index]
@@ -698,10 +748,12 @@ def _simulate_candidate(
             if bar.low <= stop_price:
                 exit_index = index
                 exit_price = stop_price * (1 - slippage_rate)
+                exit_reason = "stop"
                 break
             if bar.high >= take_price:
                 exit_index = index
                 exit_price = take_price * (1 - slippage_rate)
+                exit_reason = "take"
                 break
 
         while signal_pointer < len(signal_indices) and signal_indices[signal_pointer] <= exit_index:
@@ -716,7 +768,18 @@ def _simulate_candidate(
         fees_paid += exit_fee
         # Completed round-trip net PnL after fees on both legs. Promotion-gate
         # metrics (win rate, profit factor, single-trade share) use these.
-        round_trip_pnls.append((exit_notional - exit_fee) - (entry_notional + entry_fee))
+        round_trip_net = (exit_notional - exit_fee) - (entry_notional + entry_fee)
+        round_trip_pnls.append(round_trip_net)
+        if include_trades:
+            round_trips.append(
+                {
+                    "entry_index": entry_index,
+                    "exit_index": exit_index,
+                    "hold_minutes": exit_index - entry_index,
+                    "exit_reason": exit_reason,
+                    "net": round(round_trip_net, 8),
+                }
+            )
         trade_count += 1
         if include_trades:
             trades.append(_trade("sell", exit_bar, exit_price, quantity, exit_fee))
@@ -775,6 +838,7 @@ def _simulate_candidate(
             "fees_paid": round(fees_paid, 8),
             "trades": [trade.__dict__ for trade in trades] if include_trades else [],
             "equity_events": equity_events if include_trades else [],
+            "round_trips": round_trips,
         },
         signal_count=len(signal_exec_indices),
         skipped_signal_count=skipped_signals,
@@ -859,6 +923,15 @@ def _entry_signal(candidate: IntradayCandidate, bars: list[AggregatedBar], index
     if candidate.family == "mean_reversion":
         lookback = int(p["lookback"])
         return index >= lookback and close / bars[index - lookback].close - 1 <= float(p["entry_pct"])
+    if candidate.family == "range_fade":
+        lookback = int(p["lookback"])
+        if index < lookback:
+            return False
+        prior = bars[index - lookback : index]
+        low = min(bar.low for bar in prior)
+        # Buy when the close sits within low_pct above the rolling low (near the
+        # bottom of the recent range) — a contrarian range entry.
+        return low > 0 and close <= low * (1 + float(p["low_pct"]))
     if candidate.family == "breakout":
         lookback = int(p["lookback"])
         if index < lookback:

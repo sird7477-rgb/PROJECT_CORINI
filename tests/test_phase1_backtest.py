@@ -1643,6 +1643,53 @@ class Phase1BacktestTests(unittest.TestCase):
         self.assertEqual(report["matrix_count"], 1)
         self.assertEqual(report["matrix"][0]["artifact_feature_path"].endswith("features\\1m\\BTC-KRW.csv.gz") or report["matrix"][0]["artifact_feature_path"].endswith("features/1m/BTC-KRW.csv.gz"), True)
 
+    def test_hypothesis_v2_candidates_are_contrarian_with_asymmetric_rr(self) -> None:
+        from corini.realistic_intraday_lab import hypothesis_candidates_v2, resolve_candidate_set
+
+        v2 = hypothesis_candidates_v2()
+        self.assertGreaterEqual(len(v2), 6)
+        for c in v2:
+            self.assertIn(c.signal_timeframe_minutes, {5, 15, 30, 60})  # no 1m tight scalps
+            tp = abs(float(c.params["take_profit"]))
+            sl = abs(float(c.params["stop_loss"]))
+            self.assertGreaterEqual(tp, 2.0 * sl)  # reward >> risk fixes the v1 R/R inversion
+        # range_fade is the new mechanic; most v2 entries are range-regime only.
+        self.assertTrue(any(c.family == "range_fade" for c in v2))
+        self.assertEqual(len(resolve_candidate_set("all")), len(resolve_candidate_set("v1")) + len(v2))
+
+    def test_range_fade_enters_near_rolling_low(self) -> None:
+        bars = generate_dummy_1m_bars(seed=100, symbol="BTC-KRW", periods=10)
+        bars = [replace(b, open=100.0, high=100.0, low=100.0, close=100.0, volume=1.0, quote_volume=100.0) for b in bars]
+        # Drive price down so the latest close sits at the rolling low, then a bar to execute on.
+        bars[6] = replace(bars[6], open=95.0, high=95.0, low=95.0, close=95.0)
+        bars[7] = replace(bars[7], open=95.0, high=96.0, low=95.0, close=95.5)
+        candidate = IntradayCandidate("rf-unit", "range_fade", "unit", 1, {"lookback": 5, "low_pct": 0.005, "take_profit": 0.03, "stop_loss": -0.015, "max_hold_minutes": 3, "order_notional": 25})
+        result = run_event_driven_intraday_candidate(candidate, bars, config=BacktestConfig(start_equity=100, fee_bps=0, slippage_bps=0))
+        self.assertGreaterEqual(result.signal_count, 1)
+
+    def test_realistic_artifact_lab_runs_v2_candidate_set(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            started_at = datetime(2026, 6, 10, tzinfo=timezone.utc)
+            btc_path = write_market_data_csv(generate_dummy_1m_bars(seed=100, symbol="BTC-KRW", periods=200, start=started_at), root / "market" / "BTC_KRW")
+            catalog = {"symbols": [{"symbol": "BTC-KRW", "bar_count": 200, "history_limited": True, "gap_ratio": 0, "market_data_csv": str(btc_path)}]}
+            topn_plan = {"top_n": 50, "lookback_days": 7, "entry_universes": {"2026-06-10": ["BTC-KRW"]}}
+            (root / "collection-catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+            (root / "topn-plan.json").write_text(json.dumps(topn_plan), encoding="utf-8")
+            preprocess = build_realistic_preprocessing_artifacts(PreprocessConfig(run_id="unit-v2", catalog_path=root / "collection-catalog.json", topn_plan_path=root / "topn-plan.json", output_root=root / "preprocessed"))
+
+            from corini.realistic_intraday_lab import hypothesis_candidates_v2
+            report = run_realistic_intraday_lab_from_artifacts(
+                Path(str(preprocess["manifest_path"])),
+                config=BacktestConfig(start_equity=100, fee_bps=10, slippage_bps=10),
+                max_symbols=1, folds=3, dry_run_bars=60,
+                candidate_set=hypothesis_candidates_v2(),
+            )
+
+        ids = {str(row["base_candidate_id"]) for row in report["matrix"]}
+        self.assertTrue(any(i.endswith("-v2") for i in ids))
+        self.assertTrue(all(str(row["candidate_id"]).find("::") > 0 for row in report["matrix"]))
+
     def test_realistic_intraday_combine_dedups_and_carries_replay(self) -> None:
         from corini.realistic_intraday_lab import combine_realistic_intraday_reports
 

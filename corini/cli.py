@@ -121,6 +121,7 @@ def main() -> int:
     parser.add_argument("--preprocess-max-bars-per-symbol", type=int, default=0)
     parser.add_argument("--preprocess-no-resume", action="store_true", help="rebuild every symbol shard even if it already exists")
     parser.add_argument("--candidate-ids", default="")
+    parser.add_argument("--candidate-set", default="v1", choices=["v1", "v2", "all"], help="which intraday candidate set to evaluate")
     parser.add_argument("--research-max-bars-per-symbol", type=int, default=43200)
     parser.add_argument("--include-history-limited-research", action="store_true")
     parser.add_argument("--target-valid-candidates", type=int, default=5)
@@ -312,7 +313,7 @@ def main() -> int:
         return 0
 
     if args.strategy == "realistic-artifact-lab":
-        from corini.realistic_intraday_lab import run_realistic_intraday_lab_from_artifacts, write_realistic_intraday_lab_reports
+        from corini.realistic_intraday_lab import resolve_candidate_set, run_realistic_intraday_lab_from_artifacts, write_realistic_intraday_lab_reports
 
         if args.artifact_manifest_path is None:
             parser.error("--artifact-manifest-path is required when --strategy realistic-artifact-lab")
@@ -330,6 +331,7 @@ def main() -> int:
             folds=args.walk_forward_folds,
             dry_run_bars=args.dry_run_bars,
             candidate_ids={candidate_id.strip() for candidate_id in args.candidate_ids.split(",") if candidate_id.strip()} or None,
+            candidate_set=resolve_candidate_set(args.candidate_set),
         )
         paths = write_realistic_intraday_lab_reports(report, args.output_dir)
         print("strategy=realistic-artifact-lab")

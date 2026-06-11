@@ -335,6 +335,21 @@ scaffold work.
   directories are skipped on rerun. Preprocessing resume was also validated end
   to end after a forced reboot (243 reused + 14 processed, artifact `ready` /
   `paper_eligible`).
+- Trade-level pattern + v2 hypothesis checkpoint:
+  the v1 257-symbol full run returned `fallback_to_strategy_review` (0 paper / 10
+  research; 0 of 1,920 full-history candidates cleared the 15% return bar).
+  `scripts/extract_trade_patterns.py` analysed 152,971 completed round trips and
+  found: (a) reward<=risk+cost — avg take +0.209 vs avg stop -0.288 needs ~58%
+  win rate but actual was ~33%; (b) entry edge is directionless (~31-35% win
+  across every session/liquidity/volatility/timeframe bucket), so filtering can't
+  fix it; (c) the only relative edge is contrarian (mean_reversion 44.7%,
+  exhaustion-fade 40%), range regime (35.3% vs bull 30.2%), buying weakness, and
+  longer holds. `hypothesis_candidates_v2()` encodes these: asymmetric
+  reward:risk (take >= ~2.5x stop), contrarian/range-only entries, a new
+  `range_fade` mechanic (buy near rolling low), and a pullback R/R-fix control;
+  selectable via `--candidate-set v1|v2|all`. Run as a parallel artifact-lab pass
+  over the same artifacts. Outputs and the trade-pattern tables live under the
+  git-ignored reports tree.
 - Spec/plan doc location:
   the realistic-intraday and market-data spec/plan docs were moved under
   `docs/specs/` (the doc-budget exempt content area already used for

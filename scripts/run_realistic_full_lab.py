@@ -44,6 +44,7 @@ def main() -> int:
     parser.add_argument("--slippage-bps", type=float, default=10.0)
     parser.add_argument("--target-paper", type=int, default=3)
     parser.add_argument("--target-research", type=int, default=10)
+    parser.add_argument("--candidate-set", default="v1", choices=["v1", "v2", "all"])
     args = parser.parse_args()
 
     validation = validate_artifact_manifest(args.manifest_path)
@@ -83,6 +84,7 @@ def main() -> int:
             "--research-max-symbols", str(args.chunk_size),
             "--target-paper-candidates", str(args.target_paper),
             "--target-research-candidates", str(args.target_research),
+            "--candidate-set", str(args.candidate_set),
             "--output-dir", str(chunk_dir),
         ]
         result = subprocess.run(command, cwd=str(_REPO_ROOT))
