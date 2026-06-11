@@ -44,6 +44,9 @@ VARIANTS = [
     ("trail_2pct", {"take_profit": 9.99, "stop_loss": -0.99, "trailing_stop_pct": 0.02}),
     ("trail_3pct", {"take_profit": 9.99, "stop_loss": -0.99, "trailing_stop_pct": 0.03}),
     ("trail_2pct_hardstop3pct", {"take_profit": 9.99, "stop_loss": -0.03, "trailing_stop_pct": 0.02}),
+    # Stagnation exit ("dead money" safety) instead of the dumb max-hold timer.
+    ("trail2_stag30_0.5pct", {"take_profit": 9.99, "stop_loss": -0.03, "trailing_stop_pct": 0.02, "stagnation_window": 30, "stagnation_range_pct": 0.005}),
+    ("fixed_stag60_1pct", {"stagnation_window": 60, "stagnation_range_pct": 0.01}),
 ]
 
 

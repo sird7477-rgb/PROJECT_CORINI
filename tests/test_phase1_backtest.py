@@ -1661,6 +1661,21 @@ class Phase1BacktestTests(unittest.TestCase):
         # exited near peak(110)*(1-0.03)=106.7, well above entry 100 -> captured the run.
         self.assertGreater(report["net_pnl"], 0.0)
 
+    def test_stagnation_exit_closes_range_bound_trade(self) -> None:
+        bars = generate_dummy_1m_bars(seed=100, symbol="BTC-KRW", periods=10)
+        bars = [replace(b, open=100.0, high=100.0, low=100.0, close=100.0, volume=1.0, quote_volume=100.0) for b in bars]
+        bars[2] = replace(bars[2], close=101.0, high=101.0, quote_volume=1000.0)  # spike -> entry at bar 3
+        # bars 3.. stay flat at 100 (range-bound) -> stagnation should fire.
+        candidate = IntradayCandidate(
+            "stag-unit", "volume_spike", "unit", 1,
+            {"lookback": 2, "volume_mult": 5.0, "min_return": 0.005, "take_profit": 9.99, "stop_loss": -0.99, "stagnation_window": 3, "stagnation_range_pct": 0.01, "max_hold_minutes": 20, "order_notional": 25},
+        )
+        report = run_event_driven_intraday_candidate(candidate, bars, config=BacktestConfig(start_equity=100, fee_bps=0, slippage_bps=0)).report
+        rt = report["round_trips"]
+        self.assertEqual(len(rt), 1)
+        self.assertEqual(rt[0]["exit_reason"], "stagnation")
+        self.assertLessEqual(rt[0]["hold_minutes"], 5)  # closed soon after the flat window, not at max_hold(20)
+
     def test_hypothesis_v2_candidates_are_contrarian_with_asymmetric_rr(self) -> None:
         from corini.realistic_intraday_lab import hypothesis_candidates_v2, resolve_candidate_set
 

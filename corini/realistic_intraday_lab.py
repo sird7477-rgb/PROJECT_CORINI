@@ -705,6 +705,13 @@ def _simulate_candidate(
     trailing_raw = params.get("trailing_stop_pct")
     trailing_pct = float(trailing_raw) if trailing_raw not in (None, "", 0, 0.0) else None
     take_enabled = take_profit < 1.0
+    # Optional stagnation exit ("dead money" safety): if over the last
+    # stagnation_window minutes the high-low range stays within
+    # stagnation_range_pct of entry (no progress), close the trade to free
+    # capital. This is distinct from the max_hold backstop (a dumb timer).
+    stag_window = int(params.get("stagnation_window", 0) or 0)
+    stag_range = float(params.get("stagnation_range_pct", 0) or 0)
+    stag_enabled = stag_window > 0 and stag_range > 0
     signal_indices = sorted(index for index in signal_exec_indices if 0 <= index < len(bars))
     signal_pointer = 0
 
@@ -746,6 +753,8 @@ def _simulate_candidate(
         exit_price = bars[last_hold_index].open * (1 - slippage_rate) if last_hold_index < len(bars) - 1 else bars[last_hold_index].close * (1 - slippage_rate)
         exit_reason = "max_hold"
         price_peak = entry_price
+        stag_hi: deque[float] = deque(maxlen=stag_window) if stag_enabled else deque()
+        stag_lo: deque[float] = deque(maxlen=stag_window) if stag_enabled else deque()
 
         for index in range(entry_index, last_hold_index + 1):
             bar = bars[index]
@@ -772,6 +781,14 @@ def _simulate_candidate(
                 exit_price = take_price * (1 - slippage_rate)
                 exit_reason = "take"
                 break
+            if stag_enabled:
+                stag_hi.append(bar.high)
+                stag_lo.append(bar.low)
+                if len(stag_hi) == stag_window and (max(stag_hi) - min(stag_lo)) <= entry_price * stag_range:
+                    exit_index = index
+                    exit_price = bar.close * (1 - slippage_rate)
+                    exit_reason = "stagnation"
+                    break
             if bar.high > price_peak:
                 price_peak = bar.high
 
