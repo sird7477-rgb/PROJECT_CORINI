@@ -55,7 +55,95 @@ structural finding, not just the long-only-spot constraint.
   of signal alpha -- which still requires a derivatives venue + new data and was not
   contradicted here (it was simply not testable on spot OHLCV).
 
-## Program-wide bottom line (unchanged and now reinforced)
+## Cost-side door (maker execution) -- also closed
+Every backtest assumed a 20bps taker round trip. The break-even analysis
+(scripts/cost_breakeven.py, recovering gross = stored-net + 0.002) showed that at
+0bps, 58 feature buckets are OOS-persistent positive-gross -- i.e. cost, not signal
+absence, was the binding wall. The large break-evens (BTC<=-2% bounce, 30-53bps)
+are illusory (state-dependent crash slippage 0.12-0.40x the drop >> 20bps, already
+shown fatal in Round 4). But the MILD mean-reversion family (return_5m in
+[-2%,-0.5%], break-even 6-15bps) fires in normal volatility and looked rescuable by
+cheaper maker execution.
+
+scripts/maker_fill_sim.py tested this honestly: limit buy at close[i], fills only if
+a later bar's low reaches it (adverse selection), Upbit-like 10bps fee + 5bps taker
+exit slip, OOS train/test. Result:
+- Maker helps as predicted: ~+0.08%/trade better than taker in BOTH halves
+  (slippage saving + dip capture). Cost WAS the binding constraint. Confirmed.
+- Adverse selection is negligible here (93% fill; the at-close limit fills readily
+  after a dip), so it is not the killer for this signal.
+- BUT the signal is STILL not OOS-stable: maker net = -0.01% train (t -6..-12) vs
+  +0.02% test (t +8..+17). The sign FLIPS. Two oppositely-signed "significant"
+  results across the split = spurious significance from autocorrelation, not edge.
+=> Even with the cost wall lowered by maker execution, the mild mean-reversion
+signal has no deployable, OOS-stable expectancy. The cost-side door is closed too.
+
+## ADVERSARIAL RE-AUDIT (2026-06-12) -- the NO-GO was over-claimed; partial RETRACTION
+A 5-persona adversarial review of the whole program surfaced convergent, verified
+defects. The intraday quantitative evidence is NOT trustworthy as originally stated;
+re-verification is in progress. Findings:
+
+1. DATA CONTAMINATION (verified, severe for intraday). The 1m source is REAL Upbit
+   data (not synthetic, not mass collection failure) but these alts trade SPARSELY at
+   1-minute resolution: gaps are scattered (median run 2 min, tens of thousands of
+   them) and `--fill-missing-candles` fabricated a flat O=H=L=C, volume=0 bar for
+   every no-trade minute. The edge study keeps only "full_history" symbols, and those
+   are a MEDIAN 73% gap-filled. None of edge_study.py / round4_crash_validate.py /
+   event studies / the daily pivots filtered these bars. Effect on INTRADAY studies:
+   forward returns over fill regions are mechanically 0 -> pinned to -cost, producing
+   the t=-1700 "no edge" cells (false confidence) AND smearing real moves across
+   stale bars (could hide a real edge). The 1m edge study, Round 4 per-trade numbers,
+   and maker_fill_sim v1 are contaminated and must be re-run on REAL prints only.
+   Effect on DAILY studies (P1/P2/P4/P3a): ROBUST -- daily resampling washes the 1m
+   gaps out (daily-close staleness median 0 min, mean ~2 min, since coins still trade
+   ~600x/day), so the daily-horizon conclusions stand.
+
+2. "SIGN-FLIP closed the cost door" was an ARITHMETIC ARTIFACT (verified). The maker
+   sim's GROSS was positive in BOTH halves (train +0.142%, test +0.175%); the net
+   "flip" only happened because a flat 15bps cost straddles that 13-17.5bps gross
+   band. At a maker round-trip <= ~12-13bps both halves go net-positive. The cost door
+   is NOT cleanly closed. Counter-caveat: the 93% fill / ~0 adverse selection is itself
+   suspect (an at-close limit after a dip is near-marketable), so realistic trade-
+   through fills + a deeper passive limit must be tested before claiming the edge.
+
+3. STATISTICS were invalid: t-stats ignored day/episode/cross-coin clustering
+   (overstated ~2-3 orders of magnitude); a single 60/40 split cannot establish "no
+   stable edge"; "sign-flip = autocorrelation" conflates non-stationarity with
+   autocorrelation; power/MDE was never reported, so "no edge" only ever meant "no edge
+   above an (unstated) ~0.1-0.6%/trade detection floor at the honest effective N."
+
+CORRECTED RE-TESTS COMPLETED (de-contaminated, honest stats) -- intraday NO-GO
+CONFIRMED, not overturned. The re-audit proved the original EVIDENCE was contaminated/
+artifactual, but the corrected evidence reaches the same conclusion for sound reasons:
+- maker_walkforward.py (REAL prints, strict trade-through fills, 5 folds, day-clustered
+  SE): the mild mean-reversion signal's true GROSS is NEGATIVE -- pooled -0.107%/trade,
+  day-clustered t=-10.4, negative in ALL 5/5 folds, at both an at-close and a deeper
+  passive limit. Real fill rate is 45% (not the artifactual 93%), and adverse selection
+  is brutal once trade-through is required: taker-on-filled -0.112% vs taker-on-all
+  +0.090% = -0.202%. The passive limit fills exactly the losers. MDE(3SE)=0.031%, so we
+  had the power to detect a 3bp edge and there is none. Both execution paths fail: taker
+  gross +0.09% < 20bps cost; maker gross negative via adverse selection.
+- edge_study.py --real-only (broad, 160 full-history symbols, REAL prints): "POSITIVE
+  PERSISTENT EDGES: NONE." Every standard bucket is net-negative (~ -cost) in both
+  train and test. Mild dips (return_5m/return_1m[-2..-0.5%]) are the LEAST negative
+  (~-0.16%) -- a tiny real gross edge, still sub-cost -- consistent with the maker
+  result. The ONLY positive-test cell is market_regime[high_volatility] (test +1.25%
+  h30 t+30) but it is train-NEGATIVE (-0.46% t-12): this is the capitulation bounce,
+  already killed in Round 4 by episode-level significance (~37 independent crash
+  episodes/yr, not thousands of bars -> t collapses) and crash slippage (0.12-0.40x the
+  drop > the gross bounce). Its train-/test+ flip is regime luck across ~37 episodes.
+Daily-horizon NO-GO (no long-only spot alpha; only the P2 preservation overlay) stands
+and was never contaminated.
+
+UNTESTED HIGH-VALUE DIRECTIONS the panel flagged (existing data): path-dependent
+first-touch / MFE-MAE bracket expectancy on the mild-dip family; multivariate
+conjunction (tree-leaf OOS); per-coin train->test expectancy persistence; regime-
+conditional momentum (gate to BTC-trend-up); the defensive overlay benchmarked vs cash
+/ BTC-defensive on Calmar/Ulcer across a full 2020-2022 cycle; a benchmark-relative
+paper gate (the +15%/yr absolute gate banned win-by-losing-less and low-frequency
+strategies by construction).
+
+## Program-wide bottom line (intraday re-verified on de-contaminated data)
 Across intraday (v1/v2/exits/portfolio/events/Round 4), daily horizon (P1),
 allocation (P2), kimchi premium (P3a, real data), and market-neutral long-short
 (P4 feasibility): **no cost-surviving, OOS-stable directional or cross-sectional

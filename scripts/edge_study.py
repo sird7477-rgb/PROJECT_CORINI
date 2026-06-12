@@ -31,7 +31,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from corini.realistic_artifacts import validate_artifact_manifest
+from corini.realistic_artifacts import parse_utc_datetime, validate_artifact_manifest
 from corini.realistic_intraday_lab import _artifact_state_and_regime
 
 HORIZONS = (5, 15, 30, 60)
@@ -102,12 +102,14 @@ def main() -> int:
     ap.add_argument("--train-frac", type=float, default=0.6)
     ap.add_argument("--stride", type=int, default=5, help="sample every Nth bar (adjacent forward returns are autocorrelated, so striding gives near-independent samples and is faster)")
     ap.add_argument("--feature-set", default="own", choices=["own", "relational"], help="own = single-symbol OHLCV features (C); relational = BTC-relative / market-context features (B)")
+    ap.add_argument("--real-only", action="store_true", help="skip fabricated gap-fill / zero-volume bars at signal, entry, AND exit (de-contaminate)")
     args = ap.parse_args()
 
-    val = validate_artifact_manifest(args.manifest_path)
+    manifest = json.loads(args.manifest_path.read_text(encoding="utf-8"))
+    as_of = parse_utc_datetime(str(manifest.get("validated_at") or manifest.get("created_at")), field_name="validated_at")
+    val = validate_artifact_manifest(args.manifest_path, validation_as_of=as_of)
     if not val.ready:
         print("artifact_not_ready:", ";".join(val.failure_reasons)); return 1
-    manifest = json.loads(args.manifest_path.read_text(encoding="utf-8"))
     root = args.manifest_path.parent
     args.output_dir.mkdir(parents=True, exist_ok=True)
     ckpt = args.output_dir / "edge-checkpoint.json"
@@ -164,9 +166,11 @@ def main() -> int:
         # load needed columns
         rows = []
         opens = []
+        real = []
         with gzip.open(path, "rt", newline="", encoding="utf-8") as h:
             for r in csv.DictReader(h):
                 rows.append(r); opens.append(float(r["open"]))
+                real.append(str(r.get("gap_filled_bar")).lower() == "false" and float(r.get("volume") or 0.0) > 0.0)
         N = len(rows)
         split_idx = int(N * args.train_frac)
         max_h = max(HORIZONS)
@@ -175,12 +179,17 @@ def main() -> int:
             entry = opens[i + 1]
             if entry <= 0:
                 continue
+            # de-contaminate: signal bar i and entry bar i+1 must be genuine trades
+            if args.real_only and not (real[i] and real[i + 1]):
+                continue
             split = "train" if i < split_idx else "test"
             if args.feature_set == "relational":
                 fb = relational_feature_buckets(rows[i], btc_ret60_map.get(ts, 0.0), btc_vol60_map.get(ts, 0.0), breadth_map.get(ts, 0.0))
             else:
                 fb = feature_buckets(rows[i], regime_map.get(ts, "unknown"), btc_ok_map.get(ts, False))
             for h in HORIZONS:
+                if args.real_only and not real[i + 1 + h]:   # exit bar must be a real trade too
+                    continue
                 exit_open = opens[i + 1 + h]
                 y = (exit_open / entry - 1.0) - COST  # net forward return
                 for feat, bucket in fb.items():
