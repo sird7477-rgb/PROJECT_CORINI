@@ -68,7 +68,10 @@ def main() -> int:
         for i in range(N - maxh - 1):
             base = ema
             ema = qv[i] if ema is None else ema + alpha * (qv[i] - ema)
-            if i % GRID != 0 or base is None or base <= 0 or o[i + 1] <= 0:
+            # Align the cross-section by wall-clock minute (:00/:15/:30/:45) so all
+            # coins record at the SAME grid timestamp (index-based grid misaligns
+            # coins with different start times -> empty cross-sections).
+            if int(ts[i][14:16]) % GRID != 0 or base is None or base <= 0 or o[i + 1] <= 0:
                 continue
             exp5 = base * 5.0
             at = qv5[i] / exp5 if exp5 > 0 else 0.0

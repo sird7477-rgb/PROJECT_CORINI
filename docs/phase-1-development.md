@@ -361,6 +361,22 @@ scaffold work.
   5/15/30/60m, conditional mean per entry-feature bucket, train(60%)/test(40%)
   split; an edge must beat cost AND keep sign out-of-sample. This reframes the
   search from guess-a-strategy-then-backtest to measure-edge-first.
+- Round 4 decision checkpoint (NO-GO):
+  `docs/specs/realistic-intraday-round4-decision.md` records the final, money-
+  saving negative result. The market-wide capitulation bounce (the only gross
+  signal) does NOT survive Round 4: with tiered crash slippage + stop +
+  chronological OOS, per-trade NET was -0.08%/train and -0.26%/test, episode-level
+  mean -0.034% (t=-0.11, 95% CI includes 0), and a no-leverage fixed-episode-
+  exposure portfolio returned ~+0.3%/yr (flat); the Round-2 +2.38% was an
+  optimistic-slippage artifact and the BTC-stabilization gate made it worse. The
+  volume-diversifier track failed on all three sub-hypotheses out-of-crash
+  (spike-buy -0.40% n=222k; dry-up->expansion -0.22..-0.44% n=641; cross-sectional
+  turnover factor -0.40% n=30k). Decision matrix C-fail x V-fail -> NO-GO, no real
+  capital. Conclusion: under ~20bps retail Upbit-spot cost there is no cost-
+  surviving, OOS-stable edge in 1m OHLCV / turnover signals; remaining avenues
+  (order-book microstructure, funding/basis, cross-exchange, on-chain) require a
+  new data-collection program. Round 4 research scripts: scripts/round4_volume.py,
+  round4_v7_dryup.py, round4_v6_xsection.py, round4_crash_validate.py.
 - Spec/plan doc location:
   the realistic-intraday and market-data spec/plan docs were moved under
   `docs/specs/` (the doc-budget exempt content area already used for
