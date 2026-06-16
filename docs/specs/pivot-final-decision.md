@@ -135,13 +135,45 @@ artifactual, but the corrected evidence reaches the same conclusion for sound re
 Daily-horizon NO-GO (no long-only spot alpha; only the P2 preservation overlay) stands
 and was never contaminated.
 
-UNTESTED HIGH-VALUE DIRECTIONS the panel flagged (existing data): path-dependent
-first-touch / MFE-MAE bracket expectancy on the mild-dip family; multivariate
-conjunction (tree-leaf OOS); per-coin train->test expectancy persistence; regime-
-conditional momentum (gate to BTC-trend-up); the defensive overlay benchmarked vs cash
-/ BTC-defensive on Calmar/Ulcer across a full 2020-2022 cycle; a benchmark-relative
-paper gate (the +15%/yr absolute gate banned win-by-losing-less and low-frequency
-strategies by construction).
+UNTESTED HIGH-VALUE DIRECTIONS the panel flagged -- NOW ALL TESTED (2026-06-12):
+- D1 path-dependent first-touch / MFE-MAE bracket expectancy on the mild-dip family
+  (real prints, calm/normal vol): NO-GO. MFE (+1.36%) ~ MAE (-1.24%) -- symmetric, no
+  harvestable asymmetry; P(target first) 50% at tau=0.5% (need >70%), worse for larger
+  tau; bracket net -0.18%/trade, day-clustered t=-34/-26, MDE 0.015%. The fixed-horizon
+  mean was NOT hiding a bounce path; the path is directionless. Path door closed.
+- D2 per-coin train->test persistence (real prints, h30): NO-GO. Weak heterogeneity
+  exists (Spearman rho +0.23-0.25; top-decile beats random baseline by +0.02 to
+  +0.06%) but the best subset is STILL net-negative OOS (-0.17 to -0.22%). Pooling hid
+  no tradeable subset -- just coins all losing to varying degrees.
+- D3 regime-conditional momentum (daily, gated to BTC 30d trend up): NO-GO. Even in the
+  btc_up regime, momentum/trend forward-7d is negative in train (-4.3 to -4.8%) and
+  ~flat/mixed in test, because "BTC 30d up" in this bear sample is bear-market bounces
+  (bull traps), not real bull. Momentum needs a true bull (confirmed by D4's 2020-21
+  sub-period), so the deployable form is the defensive overlay, not momentum-timing.
+- D4 defensive overlay across a FULL 2020-2022 cycle (real Binance daily): a real but
+  MODEST risk-management effect, NOT the "deployable Calmar 1.87 product" first claimed.
+  An adversarial verification + stress-test (defensive_robustness.py) corrected the
+  over-claim: (a) NO look-ahead bug (positively confirmed -- lag=0 would give Calmar
+  11.7; reported 1.87). (b) The specific 1.87 is NOT robust: across trend-window x
+  rebalance, EW-defensive Calmar ranges [0.02, 3.28] and only 15/24 configs beat EW-BH
+  (0.83) -- at DAILY rebalance it is mostly WORSE than buy-hold. (c) Block-bootstrap
+  (21d blocks): EW-defensive Calmar 2.07 [0.26, 7.81] vs EW-BH 0.80 [-0.43, 5.42] -- CIs
+  OVERLAP, so the edge is NOT statistically separable on a single 3-year path. (d)
+  Absolute +609% is survivorship-inflated (Binance API lacks delisted coins). The ROBUST
+  core that survives all this: trend-gating reliably REDUCES DRAWDOWN -- in all three
+  years EW-defensive maxDD < EW-BH maxDD (2020 64->31%, 2021 63->22%, 2022 69->44%) with
+  comparable/better CAGR. So it is a sensible drawdown-control overlay (risk-managed
+  beta), magnitude not pin-downable, NOT a proven alpha. Earlier "Calmar 1.87 / dominates
+  all / deployable cross-cycle product": RETRACTED.
+- D3 correction: the one-line "negative even in btc_up" was WRONG -- the btc_up TEST half
+  has positive cells (mom_neg +0.089%, below_ma50 +0.317%, both larger-n), but those are
+  the ANTI-momentum legs, so the momentum thesis still fails; honest statement is "no
+  same-sign-positive momentum signal in btc_up," not "all negative."
+
+NET: the panel's alpha-hunting gaps (D1/D2 verified solid; D3 momentum fails though not
+uniformly negative) all confirm NO-GO. The one positive, D4, survives only as a modest
+drawdown-control overlay once stress-tested -- a reminder that the ONE favorable result
+got asymmetric (too-lenient) scrutiny until it was held to the same bar as the NO-GOs.
 
 ## Program-wide bottom line (intraday re-verified on de-contaminated data)
 Across intraday (v1/v2/exits/portfolio/events/Round 4), daily horizon (P1),
