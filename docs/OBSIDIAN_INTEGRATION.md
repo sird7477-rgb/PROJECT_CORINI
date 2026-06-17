@@ -79,10 +79,12 @@ AI_AUTO keeps only the reusable operating rule and validator shape:
 - fall back to the version-pinned source URL when the local extract is
   insufficient or freshness matters
 
-End-user manuals should usually be stored as `index` tier only: table of
-contents, version-pinned URLs, and short purpose notes. Fetch the exact page on
-demand instead of mirroring a full manual corpus whose content is low-value for
-coding and expensive to maintain.
+End-user manuals can stay `index` tier only when they are rarely used and cheap
+to fetch, but a domain baseline should mirror them into `raw` plus `slim` tiers
+when operational workflows, UI steps, or repeated business-flow questions are
+part of normal work. Keep the index as the routing table, read slim for
+navigation, and open one raw manual page at a time for exact user-facing
+workflow detail.
 
 For the local Odoo 19 baseline, the curated vault reference is
 `Odoo19_Docs_KB` with baseline ID `odoo-19-docs-2026-06`. Validate it with:
@@ -96,11 +98,20 @@ To include that optional baseline in `./scripts/verify.sh`, set
 not hardcode a user-specific vault path; absent this variable, verification
 skips the optional official-docs baseline check.
 
+For Odoo work, consult the local Obsidian baseline when
+`AI_AUTO_ODOO_DOCS_KB_PATH` or an explicit vault path is available before giving
+implementation-ready framework or user-flow guidance. Use the project-authored
+guide first, then the matching official slim page, then one matching raw page,
+then the pinned source URL if freshness or exact wording matters. If the local
+baseline is unavailable, say so and fall back to official documentation lookup
+instead of guessing from memory.
+
 That validator checks the raw/slim/index/runbook structure and metadata only,
 including that every `slim` file warns it is not authoritative implementation
-text. It does not make Obsidian authoritative for Odoo behavior, project schema
-facts, verification, review, queue resolution, or upstream documentation
-freshness.
+text and every indexed user-manual page has matching `user-manual/raw` and
+`user-manual/slim` files. It does not make Obsidian authoritative for Odoo
+behavior, project schema facts, verification, review, queue resolution, or
+upstream documentation freshness.
 
 ## Daily Workflow
 
@@ -137,6 +148,25 @@ AI_AUTO/
 `Projects/<project--hash>` preserves the same collision guard as the old
 `Inbox/<project--hash>` layout. The hub pages and each note's `## Links`
 section are generated from note frontmatter and can be rebuilt.
+
+Do not treat `AI_AUTO_INDEX.md` as a vault-wide table of contents. It covers the
+curated AI_AUTO note lane only: source notes under `Projects/` and `Inbox`, plus
+generated hubs under `Surfaces/`, `RepeatKeys/`, `Promotion/`, and `Views/`.
+Top-level domain KB folders and large reference baselines keep their own
+folder-local indexes and validators.
+
+Two separate index lanes exist, and automated retrieval covers only one of them:
+
+- **Reference-baseline lane** (`Odoo19_Docs_KB` and similar): a `slim` routing
+  table (`00_Index.md`) that the domain-gated `knowledge-retrieve` hook searches
+  to inject capped pointers. This is the only lane auto-surfaced during work.
+- **Curated-findings lane** (`AI_AUTO_INDEX.md` + `Projects/`/`Surfaces/`/
+  `RepeatKeys/`): fully rebuilt from note frontmatter on every push (idempotent —
+  re-running `knowledge-notes.py index` over the whole note set keeps it
+  consistent, so routing a new draft to a different `project:` never requires
+  reindexing existing notes). This lane is **browse-only**; the retrieval hook
+  does not read it, so a captured `surface: odoo` finding is not auto-retrieved
+  even after push. Extending retrieval to the findings lane is a backlog item.
 
 Recommended views: Project Home, Inbox, Open Incidents, Work Review Findings,
 Technical Specs, Repeat Keys, Promotion Candidates, Recently Updated.
@@ -228,6 +258,32 @@ The generic `knowledge-notes.py validate` / `index` commands ignore top-level
 plain-guide folders because those files do not use the helper's frontmatter
 schema. Validate the folder itself with its scoped validator before copying.
 
+Use these lanes when checking whether Obsidian material is properly connected:
+
+- `AI_AUTO curated notes`: `Projects/`, `Inbox/`, generated hubs, and
+  `AI_AUTO_INDEX.md`; relationships come from helper frontmatter and generated
+  `## Links`
+- `domain KB folders`: folder-local indexes such as `00_Index.md` plus a scoped
+  validator
+- `large reference baselines`: baseline indexes, `slim`/`raw` tiers, runbook
+  metadata, and parity validators
+
+The Obsidian graph view can make domain KB pages or reference-baseline pages
+look like standalone notes. That is not a defect by itself. Treat missing
+folder-local indexes, failed scoped validators, missing generated links in
+curated notes, or stale `Inbox` conflicts as defects.
+
+Before cleaning up perceived standalone notes, run the read-only vault audit:
+
+```bash
+./scripts/audit-obsidian-vault.py <vault-path>/AI_AUTO
+```
+
+Use the report to separate exact duplicate Inbox notes, same-source conflicts,
+same-repeat-key conflicts, and distinct evidence that needs manual merge or a
+unique Projects filename. The audit command is evidence only; it must not be
+used as deletion approval.
+
 Promote an older flat inbox vault after review and backup:
 
 ```bash
@@ -241,6 +297,12 @@ to `Projects/<project--hash>`, refreshes note links, rebuilds hub pages, and
 validates the result. It refuses existing backup paths, symlink escape targets,
 and target overwrites.
 
+If dry-run reports an existing `Projects/` target, stop and audit the pair
+before running the real migration. Classify each conflict as an exact duplicate,
+a newer or more complete version to merge, or distinct evidence that needs a
+unique Projects filename. Do not bypass the overwrite guard merely to make the
+graph view look cleaner.
+
 ## External SSD Operation
 
 Project repositories and the Obsidian vault may live on an external SSD. Keep
@@ -253,6 +315,12 @@ For the local `Z:` SSD, the expected WSL paths are
 `/mnt/z` as read-only, treat it first as a sandbox writable-root boundary, not
 as SSD failure. Use one approved real write probe for the target path before
 diagnosing Windows disk state, WSL remounting, or drive health.
+
+Do not use legacy `C:\JSJEON\Obsidian\AI_AUTO_Vault` or
+`/mnt/c/JSJEON/Obsidian/AI_AUTO_Vault` paths for new Obsidian writes. Treat
+those paths as stale migration sources only, and prefer `config/ai-auto-local.json`,
+`AI_AUTO_OBSIDIAN_VAULT_DIR`, or an explicit current vault path before writing
+or validating Obsidian material.
 
 Agent-written `aiinit`, AI_AUTO template patches, and Obsidian vault pushes under
 `/mnt/z` require either an approved write command for that target path or a Codex

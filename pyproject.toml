@@ -1,0 +1,6 @@
+[tool.pytest.ini_options]
+# verify.sh runs bare `pytest` from the repo root; without this the repo root is
+# not on sys.path and `import corini` fails during collection even though the
+# tests are healthy. Put the root on sys.path and scope discovery to tests/.
+pythonpath = ["."]
+testpaths = ["tests"]

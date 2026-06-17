@@ -335,6 +335,22 @@ Stage 1 is the normal guidance budget check. It may run during verification and
 should report document-volume warnings to the user. A warning is evidence to
 recommend the next review step, not approval to edit guidance.
 
+When a long-lived branch already contains unrelated accumulated guidance bloat,
+set `DOC_BUDGET_COMPLETION_BASE_REF` to the task or Ralph-run starting commit.
+`scripts/doc-budget.sh` still reports the branch-cumulative diff against
+`main`, but the hard failure applies to the completion-scoped diff from that
+baseline. Report both numbers so implementation completion is not confused with
+branch-integration guidance debt.
+
+In a project installed from the AI_AUTO template, `scripts/doc-budget.sh`
+excludes guidance docs that are byte-identical to the install-time baseline
+(`.ai-auto/guidance-baseline.sha256`, written by the installer) from the
+absolute size budget, so the budget measures only what the project authored or
+changed; the branch-cumulative diff lane is unaffected. The AI_AUTO source repo
+has no baseline file and budgets all guidance. After adopting a newer template
+into a project, run `scripts/refresh-guidance-baseline.sh <target>` so newly
+adopted but unchanged template docs are recognized as inherited again.
+
 Stage 2 is a read-only duplicate or consolidation report, typically produced by
 `scripts/guidance-duplicate-report.sh`. Run it only when the user asks for that
 report after seeing the Stage 1 recommendation. The report should identify

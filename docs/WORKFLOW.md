@@ -60,9 +60,23 @@ Phase 1의 도착지는 **재현 가능한 로컬 백테스트**다.
    cooldown, kill switch.
 5. 테스트 또는 smoke check를 먼저 정한다.
 6. 작은 구현을 한다.
-7. `./scripts/verify.sh`를 실행한다.
+7. `./scripts/verify.sh`를 실행한다. 같은 검증/실패가 2회 이상 반복되면 맹목
+   재시도 대신, 활성 계획 문서(`docs/`의 plan 또는 `plans/*.md`의
+   `## Tried & Failed`, 없으면 신설)에 3줄(시도 / 실패 원인 / 다음 가설·회피규칙)을
+   적고 다음 시도 전에 읽는다. 동일 실패의 미세변형 반복(thrashing)을 막는
+   intra-session 리플렉션이다.
 8. 주문/보안/데이터/배포/관측성 변경이면 `./scripts/review-gate.sh`를
    실행한다.
+   - 리뷰에서 finding이 나오면 전체 게이트를 새로 돌리지 말고, 승인된 finding
+     scope에 한정한 targeted revision task로만 수정한다(`REVIEW_TARGETED_RECHECK`
+     기본 1). 변경 파일이 그 scope를 벗어나면(`REVIEW_TARGETED_RECHECK_SCOPE_OK=0`)
+     전체 게이트 또는 수동 검토로 fail-closed한다.
+   - 이미 개별 승인된 task diff를 2개 이상 합쳐 한 커밋으로 올릴 때는
+     `REVIEW_INTEGRATION_ONLY=1`로 cross-task 상호작용만 보는 light 패스를 돌린다
+     (리뷰어 패널·trust 로직 불변, provenance exact-match skip 억제).
+   - 반복 루프 리뷰는 `REVIEW_CONTEXT_DETAIL=light`로 가볍게 돌리되, PR/병합 직전
+     결정 게이트에서는 `REVIEW_DECISION_GATE=1`로 전체 만장일치 패널을 강제한다
+     (provenance skip·targeted recheck·integration-only이 모두 꺼지고 context=full).
 
 ## 데이터 기준
 

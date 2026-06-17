@@ -163,6 +163,17 @@ next action, promotion/fallback gate, operating input이 바뀌면 이 문서를
 - 실네트워크 증거가 필요한데 sandbox에서 실패하면 provider 장애로 단정하지
   않고 승인된 real-network path로 1회 재시도한 증거를 요구한다.
 
+## Delegation Recording Protocol
+
+When the leader delegates a unit of code work onto a model-class lane
+(`fast_scan`, `low_cost_impl`, `standard_impl`, `frontier_review`), record the
+decision via `scripts/record-lane-decision.py` into
+`.omx/model-routing/lane-decisions.tsv`. Recording is required whenever a
+delegation happens, not a one-time log step. It is observability evidence only:
+it never carries completion authority or a reviewer verdict and never replaces
+the delegation guardrails or the leader's diff review, per the
+`delegation_recording_policy` contract.
+
 ## 커밋과 푸시
 
 커밋과 푸시는 사용자가 명시적으로 요청할 때만 한다. 커밋 메시지는 Lore

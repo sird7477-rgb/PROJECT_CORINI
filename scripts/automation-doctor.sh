@@ -60,15 +60,6 @@ IN_AI_LAB=0
 HOME_DIR="${HOME:-}"
 HOME_READY=0
 
-normalize_path_for_compare() {
-  local path="$1"
-  if command -v cygpath >/dev/null 2>&1; then
-    cygpath -u "$path" 2>/dev/null || printf '%s\n' "$path"
-  else
-    printf '%s\n' "$path"
-  fi
-}
-
 if [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR" ]; then
   HOME_READY=1
 fi
@@ -250,16 +241,16 @@ check_tool_adoption() {
 }
 
 check_python3_version() {
-  local candidate
-  for candidate in python3 python py; do
-    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
-      say_pass "${candidate} version is >= 3.9"
-      return
-    fi
-  done
+  if ! command -v python3 >/dev/null 2>&1; then
+    return
+  fi
 
-  say_fail "Python version must be >= 3.9 for scripts/knowledge-notes.py"
-  suggest "install Python 3.9 or newer, or ensure python/python3 is on PATH"
+  if python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+    say_pass "python3 version is >= 3.9"
+  else
+    say_fail "python3 version must be >= 3.9 for scripts/knowledge-notes.py"
+    suggest "install Python 3.9 or newer"
+  fi
 }
 
 command_help_supports() {
@@ -449,9 +440,7 @@ if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/n
   say_pass "git repository detected"
 
   git_root="$(git rev-parse --show-toplevel)"
-  normalized_root="$(normalize_path_for_compare "$ROOT")"
-  normalized_git_root="$(normalize_path_for_compare "$git_root")"
-  if [ "$normalized_root" = "$normalized_git_root" ]; then
+  if [ "$ROOT" = "$git_root" ]; then
     say_pass "running from git repository root"
   else
     say_fail "not running from git repository root: ${git_root}"
@@ -512,6 +501,7 @@ REQUIRED_FILES=(
   "docs/WORKFLOW.md"
   "scripts/archive-omx-artifacts.sh"
   "scripts/ai-runtime-adapter.sh"
+  "scripts/audit-obsidian-vault.py"
   "scripts/benchmark-command.py"
   "scripts/todo-report.py"
   "scripts/review-gate.sh"
@@ -563,6 +553,7 @@ check_legacy_pointer_targets
 echo
 echo "[doctor] checking optional runtime tools"
 
+check_command python3 fail
 check_python3_version
 check_command docker warn
 if [ "${IN_AI_LAB:-0}" -eq 1 ]; then
@@ -712,6 +703,12 @@ if [ "${IN_AI_LAB:-0}" -eq 1 ] && [ -n "$HOME_DIR" ] && [ "$HOME_READY" -eq 1 ];
   check_helper_link "${HOME_DIR}/bin/knowledge-collect" "${ROOT}/tools/knowledge-collect"
   check_helper_link "${HOME_DIR}/bin/workspace-scan" "${ROOT}/tools/workspace-scan"
   check_helper_link "${HOME_DIR}/bin/micro-work" "${ROOT}/tools/micro-work"
+  check_helper_link "${HOME_DIR}/bin/ai-worktree" "${ROOT}/tools/ai-worktree"
+  check_helper_link "${HOME_DIR}/bin/ai-tmux-worktree" "${ROOT}/tools/ai-tmux-worktree"
+  check_helper_link "${HOME_DIR}/bin/ai-project-profile" "${ROOT}/tools/ai-project-profile"
+  check_helper_link "${HOME_DIR}/bin/knowledge-capture" "${ROOT}/tools/knowledge-capture"
+  check_helper_link "${HOME_DIR}/bin/knowledge-retrieve" "${ROOT}/tools/knowledge-retrieve"
+  check_helper_link "${HOME_DIR}/bin/ai-kb-retrieval-hook" "${ROOT}/tools/ai-kb-retrieval-hook"
   case ":${PATH}:" in
     *":${HOME_DIR}/bin:"*)
       say_pass "global helper directory is on PATH: ${HOME_DIR}/bin"

@@ -4,6 +4,227 @@ This file records template-level changes by AI_AUTO template version. Review it
 before patching an existing project, then use `ai-auto-template-status` to check
 which files are template-owned, hybrid, or project-owned.
 
+## 2026.06.15.1
+
+- `scripts/doc-budget.sh` (+ template mirror): in a project installed from the
+  template, guidance docs byte-identical to the install-time baseline
+  (`.ai-auto/guidance-baseline.sha256`) are now excluded from the absolute size
+  budget, so a derived project's budget measures only what it authored or
+  changed. The branch-cumulative diff lane is unchanged; the excluded count is
+  surfaced, not silently dropped. The AI_AUTO source repo has no baseline file
+  and keeps budgeting all guidance.
+- New `scripts/refresh-guidance-baseline.sh`: (re)generates that baseline from
+  the current template by recording guidance docs that match it. The installer
+  now calls it instead of an inline hash list, and `ai-auto-template-status`'s
+  update-available resolution tells the operator to run it after adopting a
+  newer template (so newly adopted but unchanged docs count as inherited again).
+- `docs/AUTOMATION_OPERATING_POLICY.md` + template `README.md`: document the
+  inherited-baseline exclusion and the refresh step.
+- `verify-machinery.sh`: added inherited-baseline exclusion tests and installer
+  assertions (baseline written, tracked, fresh-install primary total 0).
+- `docs/NEW_PROJECT_GUIDE.md` / `docs/GLOBAL_TOOLS.md`: updated the stale
+  `Project_JW/99. 개발개발` grouping example to the current Z-drive `99. odoo`.
+
+## 2026.06.12.5
+
+- `AGENTS.md` (+ template mirror): added a `## Delegation Recording Protocol`
+  rule. When the leader delegates a unit of code work onto a model-class lane
+  (`fast_scan`/`low_cost_impl`/`standard_impl`/`frontier_review`), recording the
+  decision via `scripts/record-lane-decision.py` into
+  `.omx/model-routing/lane-decisions.tsv` is a required, observability-only step
+  (no completion authority). Backed by a `delegation_recording_policy` contract
+  in `scripts/self_demo_contracts.py` with tests in
+  `tests/test_self_demo_contracts.py`. `docs/AI_MODEL_ROUTING.md` (+ mirror) drops
+  the "no caller / no accumulated evidence" framing in § Evidence-driven tuning,
+  and `scripts/verify-machinery.sh` locks the rule marker in both AGENTS copies
+  plus AI_MODEL_ROUTING parity. Normalizes ST-P1-22 Phase 1 recording.
+
+## 2026.06.12.4
+
+- `docs/WORKFLOW.md` (+ template mirror) dev-loop step 13: added an intra-session
+  reflexion / anti-thrash rule. When the same verification/failure recurs ≥2 times in
+  one task, instead of blindly retrying, append 3 lines (tried / why it failed / next
+  hypothesis or avoid-rule) to the active `plans/*.md` `## Tried & Failed` section and
+  re-read before the next attempt. This is the intra-session complement to the existing
+  post-hoc cross-session `feedback_pattern` capture; it targets thrashing (retrying minor
+  variations of an already-failed fix). Guidance-only, reuses `plans/*.md` (no new file or
+  tooling); enforcement (observe failure signatures → advisory → soft-block) is a tracked
+  later-gated backlog item, not shipped here. Absorbed from a loops.elorm.xyz review +
+  unanimous AI council (codex + gemini).
+
+## 2026.06.12.3
+
+- `OBSIDIAN_INTEGRATION.md`: documented the two-lane index boundary for the KB.
+  Automated retrieval (`knowledge-retrieve` / the domain-gated hook) covers the
+  **reference-baseline lane** (`Odoo19_Docs_KB` slim routing index) ONLY; the
+  **curated-findings lane** (`AI_AUTO_INDEX.md` + `Projects/`/`Surfaces/`/
+  `RepeatKeys/`) is browse-only and is NOT auto-retrieved, so a captured
+  `surface: odoo` finding is not surfaced by the hook even after push. Also
+  clarified that the findings index is fully rebuilt (idempotent) from
+  frontmatter on every push, so routing a new draft to a different `project:`
+  never requires reindexing existing notes. Doc-only clarification of existing
+  behavior; extending retrieval to the findings lane is tracked as a later-gated
+  backlog item, not shipped here. The same coverage-boundary note was added to the home-only
+  `docs/GLOBAL_TOOLS.md` (`knowledge-retrieve` entry); that file is not template-owned, so it is not
+  mirrored under `templates/` and needs no template-status sync.
+
+## 2026.06.12.2
+
+- KB bidirectional retrieval, Stage 2 + 1B (the READ path). `automation-doctor.sh` now checks the
+  `knowledge-retrieve` and `ai-kb-retrieval-hook` global-helper links. New helper
+  `tools/knowledge-retrieve` is the PULL worker (symmetric to `knowledge-collect`): given keywords
+  it searches a registered domain KB's slim index (Odoo first, matched against topic names AND slim
+  headings) and prints a CAPPED routing block of slim pointers — never raw content, tagged advisory,
+  fail-graceful on any miss. New `tools/ai-kb-retrieval-hook` is a Claude Code `UserPromptSubmit`
+  hook that injects that block ONLY when both gates pass (project profile is a registered domain AND
+  the prompt matches the domain keyword classifier); it is fail-open (never blocks a prompt) and
+  opt-in via `install-global-files.sh --install-kb-retrieval-hook`, which idempotently registers it
+  in `~/.claude/settings.json` (backed up, merge-safe). Behavior contract tests lock retrieval
+  matching, the gates, and fail-open/graceful posture.
+
+## 2026.06.12.1
+
+- KB bidirectional retrieval, Stage 1A + 1A.2 (the WRITE path). `automation-doctor.sh` now
+  checks the `knowledge-capture` global-helper link. New helper `tools/knowledge-capture`
+  harvests reusable findings the author already distilled — commits carrying Lore-style
+  `Finding:`/`Finding-Evidence:`/`Finding-Scope:` trailers (+ optional `Finding-NotWhen:` /
+  `Finding-Surface:` / `Finding-Share:`, each a single line) → sanitized local
+  `.omx/knowledge/drafts/` (the schema `knowledge-collect` reads). A **reuse-test gate** drops
+  any finding missing rule/evidence/scope (junk-vault defence); all harvested text is
+  secret/path-redacted; drafts are `local_private` unless `Finding-Share: shareable`. Capture is
+  local + opt-in; the vault push stays user-triggered. `obsidian-autopush.sh` gains a vault
+  preflight: fails loud on a non-writable vault and warns when a more-recently-modified
+  AI_AUTO_Vault exists on a sibling drive (the /mnt/c-vs-/mnt/z config-drift class).
+
+## 2026.06.12.0
+
+- KB bidirectional retrieval, Stage 0 (foundation). `automation-doctor.sh` now checks the
+  `ai-project-profile` global-helper link. New helper `tools/ai-project-profile` detects a
+  repo's domain (Odoo = `custom-addons/` with module `__manifest__.py`) and records it in
+  machine-local `.omx/project-profile.json`; `aiinit` writes it for detected Odoo projects
+  (no-op otherwise). The odoo domain pack gains a "consult the slim KB first; KB is advisory —
+  repo evidence wins" retrieval rule (WORKFLOW.md dev-loop step 0 + AGENTS.patch.md). Advisory
+  metadata + guidance only — no runtime behaviour change; the domain-gated retrieval hook
+  (later stage) reads the profile.
+
+## 2026.06.11.3
+
+- The odoo domain pack now ships a `hooks/pre-push` validation gate, and `aiinit`
+  (`install-automation-template.sh`) auto-installs it into Odoo projects (those with a
+  `custom-addons/` directory): the hook is copied to `.githooks/pre-push`
+  non-destructively and `core.hooksPath` is set to `.githooks` only when unset. The hook
+  is fail-closed (a missing warm base is auto-built, never silently skipped) but stays
+  inert with a loud "NOT VALIDATED" notice until `ODOO_HARNESS_DIR` is configured, so it
+  never blocks a project that has not set up the local harness. Non-Odoo projects are
+  unaffected.
+
+## 2026.06.11.2
+
+- `automation-doctor.sh` now checks the `ai-tmux-worktree` global-helper link
+  alongside `ai-worktree`. New helper `tools/ai-tmux-worktree` (root-only) drives a
+  tmux-integrated worktree lifecycle: with `install-global-files.sh
+  --install-tmux-worktree` + `AI_AUTO_TMUX_WORKTREE=1`, each tmux window in an
+  AI_AUTO project gets its own worktree (auto-created on open, removed on close only
+  when there is no uncommitted or unpushed work).
+
+## 2026.06.11.1
+
+- Multi-terminal concurrency safety (one project, several terminals):
+  - New global helper `ai-worktree` (+ `aiwt` shell function): create-or-enter a
+    per-terminal git worktree (`aiwt <name>`), so each terminal has its own working
+    tree AND its own `.omx/` — the robust fix for writer races and review-gate
+    flakiness under concurrent sessions (operationalizes WORKFLOW.md "Writer 격리").
+  - New `scripts/session-lock.sh` (sourced by `review-gate.sh` and `verify.sh`): a
+    per-working-tree lock at `.omx/state/session.lock` (gitignored, tree-local). A
+    second live session on the SAME tree is warned and soft-blocked, pointing at
+    `aiwt`; override with `AI_AUTO_ALLOW_SHARED_TREE=1`. Re-entrant for the
+    review-gate→verify nesting (shared `AI_AUTO_SESSION_ID`), stale locks are
+    reclaimed by liveness check, and two SEPARATE worktrees never false-block.
+  - Deferred: `.omx` per-session sub-scoping (only needed for those who insist on
+    sharing one tree; the worktree-per-terminal model isolates `.omx` by construction).
+
+## 2026.06.11.0
+
+- Review-gate efficiency: cut redundant AI-panel churn (measured R0 baseline of
+  531 verdicts / 33 days, 61% re-running <15min on an unchanged diff) without
+  weakening the decisive gate.
+  - `REVIEW_TARGETED_RECHECK` now defaults to `1`: after a finding, the revision
+    task is scoped to the accepted finding instead of a fresh full gate. Fails
+    closed to manual review when the changed files exceed that scope
+    (`REVIEW_TARGETED_RECHECK_SCOPE_OK=0`).
+  - Review provenance: `summarize-ai-reviews.sh` records a working-tree-inclusive
+    hash of an approved change in `.omx/reviewer-state/` ONLY on proceed +
+    normal trust. `review-gate.sh` skips the external AI panel (carrying the prior
+    verdict) when the working tree is byte-identical, and fails open to a full
+    review on any change, flag mismatch (`REVIEW_INCLUDE_UNTRACKED_CONTENT` /
+    allowlist), or disabled reviewer. `verify.sh` always runs; the skip is
+    AI-panel-only.
+  - `REVIEW_INTEGRATION_ONLY=1` runs a mandatory light, cross-task-interaction
+    review when combining already-approved task diffs (suppresses the exact-match
+    skip; reviewer panel and trust logic unchanged).
+  - `REVIEW_DECISION_GATE=1` (PR / pre-merge) forces the full unanimous panel:
+    provenance skip, targeted recheck, and integration-only are all disabled and
+    context is forced to full.
+  - `docs/WORKFLOW.md` documents the iterate-light / decide-full cadence.
+  - Deferred (documented): delta-scoped review against the last approval (needs a
+    diff base in `collect-review-context.sh`); every non-exact case fails open to
+    a full review until then.
+
+## 2026.06.10.1
+
+- Tightened Obsidian external-SSD guidance: the current local vault lives under
+  `/mnt/z/JSJEON/Obsidian/AI_AUTO_Vault`, while legacy
+  `/mnt/c/JSJEON/Obsidian/AI_AUTO_Vault` and
+  `C:\JSJEON\Obsidian\AI_AUTO_Vault` paths are stale migration sources only and
+  must not be used for new Obsidian writes.
+- Clarified Obsidian labeling/index lanes so `AI_AUTO_INDEX.md` is not mistaken
+  for a vault-wide table of contents, and required Inbox/Projects conflict
+  review before real vault migration.
+- Added a read-only Obsidian vault audit helper so cleanup can start from
+  duplicate/conflict evidence instead of graph-view impressions.
+
+## 2026.06.10.0
+
+- Extended the Odoo official-docs baseline contract so user manuals can be
+  mirrored as `user-manual/raw` plus `user-manual/slim` when user-facing
+  workflows are part of normal work. The local Odoo 19 baseline now expects the
+  index to route to mirrored raw/slim manual pages instead of index-only
+  on-demand fetches.
+- Strengthened Obsidian guidance for Odoo work: when `AI_AUTO_ODOO_DOCS_KB_PATH`
+  or an explicit vault path is available, consult the local baseline before
+  implementation-ready framework or user-flow guidance, while preserving that
+  Obsidian is not authoritative for project schema, verification, review,
+  queue resolution, completion, or upstream freshness.
+- Migration note: existing Odoo docs vaults that still have only
+  `01_UserManual_Index.md` must be recollected with
+  `scripts/collect-odoo-docs-kb.py <vault>/AI_AUTO/Odoo19_Docs_KB` before
+  enabling the `2026.06.10.0` validator through `AI_AUTO_ODOO_DOCS_KB_PATH`;
+  otherwise verification will correctly fail on missing `user-manual/raw` and
+  `user-manual/slim` coverage.
+
+## 2026.06.09.0
+
+- `scripts/ai-runtime-adapter.sh` no longer passes `--sandbox` to the raw
+  `gemini` CLI when no *usable* container runtime (Docker/podman daemon actually
+  reachable via a timeout-bounded `info` probe) or macOS Seatbelt is available,
+  so external/WSL/desktop review runs no longer die on a missing Gemini sandbox
+  image — including the common case where the docker CLI is installed but the
+  daemon is down. Case-insensitive `GEMINI_SANDBOX=0|1` forces it off/on; `agy`
+  and other wrappers keep `--sandbox`. `verify-machinery.sh` self-tests lock the
+  explicit-override and installed-but-unusable-daemon paths.
+- Documented in `docs/WORKFLOW.md` the external/Claude-unavailable review path:
+  `RUN_CLAUDE_REVIEW=0` to skip Claude, `REVIEW_EXECUTION_MODE=external` runner,
+  the raw-`gemini` degraded-last-resort caveat (not class-fixed; `agy` stays the
+  default), and the Gemini Docker-sandbox/WSL no-sandbox handling.
+
+## 2026.06.05.11
+
+- Added `DOC_BUDGET_COMPLETION_BASE_REF` to `scripts/doc-budget.sh` so
+  long-lived branch guidance bloat can remain visible as a warning while task
+  completion is judged against the current work/run baseline.
+- Documented the completion-scoped guidance budget workflow in the automation
+  operating policy.
+
 ## 2026.06.05.10
 
 - Changed the generated AI tmux wrapper so an interactive runtime call no
